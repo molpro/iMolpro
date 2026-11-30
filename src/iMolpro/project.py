@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import lxml
 from pymolpro import Project as BaseProject
 
-from .utilities import MOLPRO_XML_NAMESPACES, VibrationSetXML, atoms_from_atom_array_node
+from .utilities import MOLPRO_XML_NAMESPACES, VibrationSetXML, atoms_from_atom_array_node, align_atoms
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +68,112 @@ def with_sidecar_files(files: list[str]) -> list[str]:
 class Structure:
     atoms: list[dict]
     vibrations: VibrationSetXML = None
+    #: The geometries visited by the (last) geometry optimisation in the output, in order, or None
+    #: if there wasn't one. Each is a dict with keys 'atoms' (superposed on the final geometry),
+    #: 'energy', 'gradient' and 'convergence' (floats, or None where Molpro didn't report them).
+    trajectory: list[dict] = None
 
     def __str__(self):
         return 'atoms: ' + str(self.atoms) + '\nvibrations: ' + str(self.vibrations)
+
+
+#: Commands of the Molpro jobsteps for which the structure is the thing to look at
+MILESTONE_COMMANDS = ('OPTG', 'FREQ', 'HESSIAN')
+
+
+def milestone_jobstep_count(xml_filename) -> int:
+    r"""
+    How many jobsteps with a command in MILESTONE_COMMANDS (geometry optimisations, frequency and
+    Hessian evaluations) a Molpro XML output file contains, including one that is still being
+    written. The file itself may end part way through an element. Unreadable files count as zero.
+    """
+    count = 0
+    try:
+        for _, element in lxml.etree.iterparse(str(xml_filename), events=('start',),
+                                               tag='{%s}jobstep' % MOLPRO_XML_NAMESPACES['molpro-output']):
+            if element.get('command') in MILESTONE_COMMANDS:
+                count += 1
+    except (lxml.etree.XMLSyntaxError, OSError):
+        pass  # the end of a file still being written: what came before has been counted
+    return count
+
+
+def is_intermediate_optimisation_node(node) -> bool:
+    r"""
+    Whether an element of a Molpro XML output (eg an <orbitals> node) was written by one of the
+    intermediate steps of a geometry optimisation, as opposed to by the optimisation as a whole
+    (whose result is a direct child of the OPTG jobstep) or by something outside it. Steps are
+    jobsteps nested inside the OPTG jobstep.
+    """
+    jobsteps = [a for a in node.iterancestors() if lxml.etree.QName(a).localname == 'jobstep']
+    return any(a.get('command') == 'OPTG' for a in jobsteps[1:])
+
+
+def _float_or_none(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def optimization_trajectory(root) -> list[dict] | None:
+    r"""
+    The geometries visited by the last geometry optimisation (an ``OPTG`` jobstep) in a parsed
+    Molpro XML output.
+
+    The first geometry is the one in force when the optimisation started, followed by the
+    geometry of each of its steps. A final step that merely repeats the previous geometry
+    (Molpro re-evaluates the converged geometry) is dropped. Every geometry is rigidly superposed
+    on the last one, so that a sequence of frames doesn't jump about when Molpro re-centres the
+    molecule at each step.
+
+    :param root: root element of the parsed XML
+    :return: list of dicts with keys 'atoms', 'energy', 'gradient', 'convergence'; or None if
+        there is no optimisation with at least two geometries.
+    """
+    ns = MOLPRO_XML_NAMESPACES
+    optimisations = root.xpath("//molpro-output:jobstep[@command='OPTG']", namespaces=ns)
+    if not optimisations:
+        return None
+    optimisation = optimisations[-1]
+    opts = optimisation.xpath('./molpro-output:opt', namespaces=ns)
+
+    frames = []
+    start = optimisation.xpath('preceding::cml:atomArray[1]', namespaces=ns)
+    has_start = len(start) > 0
+    if has_start:
+        frames.append({'atoms': atoms_from_atom_array_node(start[0]),
+                       'energy': _float_or_none(opts[0].get('energy')) if opts else None})
+    for step in optimisation.xpath('./molpro-output:jobstep', namespaces=ns):
+        arrays = step.xpath('.//cml:atomArray', namespaces=ns)
+        if not arrays:
+            continue
+        energies = step.xpath(".//molpro-output:property[@name='Energy']/@value", namespaces=ns)
+        frames.append({'atoms': atoms_from_atom_array_node(arrays[0]),
+                       'energy': _float_or_none(energies[-1]) if energies else None})
+    # Molpro's <opt> element after each gradient evaluation describes the geometry that gradient
+    # was computed at: the starting geometry first, then each step in turn.
+    for i, frame in enumerate(frames):
+        j = i if has_start else i + 1
+        opt = opts[j] if j < len(opts) else None
+        frame['gradient'] = _float_or_none(opt.get('gradient')) if opt is not None else None
+        frame['convergence'] = _float_or_none(opt.get('convergence')) if opt is not None else None
+
+    if not frames:
+        return None
+    n_atoms = len(frames[0]['atoms'])
+    frames = [f for f in frames if len(f['atoms']) == n_atoms]
+    reference = frames[-1]['atoms']
+    for frame in frames:
+        frame['atoms'] = align_atoms(frame['atoms'], reference)
+    if len(frames) >= 2:
+        previous, last = frames[-2], frames[-1]
+        if all(abs(a['xyz'][k] - b['xyz'][k]) < 1e-4 for a, b in zip(previous['atoms'], last['atoms'])
+               for k in range(3)):
+            # keep the final geometry and energy, with the convergence data of the step it repeats
+            last['gradient'], last['convergence'] = previous['gradient'], previous['convergence']
+            del frames[-2]
+    return frames if len(frames) >= 2 else None
 
 
 class Project(BaseProject):
@@ -126,16 +229,19 @@ class Project(BaseProject):
         :return: The structure of the molecule
         '''
         namespaces_ = MOLPRO_XML_NAMESPACES
-        if not self.xml:
+        # sjef's xml() closes the elements still open in an output that Molpro is part way
+        # through writing, so a running job can be read like a finished one, and the structure
+        # (eg the optimisation trajectory so far) is available while it runs. It gives a
+        # placeholder '<root/>' when there is no output yet.
+        xml = self.xml_run(self.run_directory if run == 0 else run)
+        if not xml:
             return None
-        with open(self.filename('xml', run=run), 'r') as f:
-            xml = f.read()
         try:
             root = lxml.etree.fromstring(xml)
         except lxml.etree.XMLSyntaxError:
-            # Molpro is still writing this run's XML output -- it's systematically incomplete
-            # (missing its closing tags) until the job finishes, so this is expected and can
-            # happen on every refresh tick while a job is running, not an error.
+            # Not repairable, eg the file has only just been created.
+            return None
+        if not root.xpath('//cml:atomArray', namespaces=namespaces_):
             return None
 
         vibrations = None
@@ -150,11 +256,19 @@ class Project(BaseProject):
             except Exception:
                 logger.debug('No vibrational frequency data available for %s (run=%s, instance=%s)',
                              self.filename('xml', run=run), run, instance, exc_info=True)
+        trajectory = None
+        if instance == -1:
+            # The optimisation history belongs with the final structure only.
+            try:
+                trajectory = optimization_trajectory(root)
+            except Exception:
+                logger.debug('Could not extract optimisation trajectory from %s', self.filename('xml', run=run),
+                             exc_info=True)
         if vibrations:
-            return Structure(vibrations.atoms, vibrations)
+            return Structure(vibrations.atoms, vibrations, trajectory)
         else:
             coords = root.xpath('(//cml:atomArray)', namespaces=namespaces_)
-            return Structure(atoms_from_atom_array_node(coords[instance]))
+            return Structure(atoms_from_atom_array_node(coords[instance]), trajectory=trajectory)
 
 
 if __name__ == '__main__':

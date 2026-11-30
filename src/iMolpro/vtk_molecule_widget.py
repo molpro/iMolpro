@@ -11,7 +11,8 @@ from pymolpro import Orbital
 from .project import Structure
 from .theme import LIGHT_GREY_WINDOW, DARK_GREY_WINDOW, THEMES, theme_manager
 from .settings import settings
-from .utilities import ANGSTROM_TO_BOHR, displace_coordinate
+from .utilities import ANGSTROM_TO_BOHR, displace_coordinate, interpolate_atoms
+from .optimisation_graph import OptimisationGraph
 
 logger = logging.getLogger(__name__)
 
@@ -291,10 +292,15 @@ class MoleculeDisplay(QWidget):
         self.setLayout(layout)
         self.parent = parent
 
+        # Copy: `metadata` defaults to a dict shared by every call, and is added to below
+        metadata = dict(metadata)
         self.metadata = metadata
         self.vibrational_mode = 0
         self.vibration_animating = False
         self._vibration_timer = None
+        self.trajectory_step = None
+        self.trajectory_playing = False
+        self._trajectory_timer = None
 
         if isinstance(source, list) and len(source) > 0 and isinstance(source[-1], dict):
             data = source
@@ -303,6 +309,9 @@ class MoleculeDisplay(QWidget):
             if source.vibrations and source.vibrations.modes:
                 metadata['vibrations'] = source.vibrations
                 self._equilibrium_atoms = source.atoms
+            if source.trajectory and len(source.trajectory) > 1:
+                metadata['trajectory'] = source.trajectory
+                self.trajectory_step = len(source.trajectory) - 1  # the final geometry, as displayed initially
         elif isinstance(source, list) and len(source) > 0 and isinstance(source[-1], Orbital):
             self.cubes = {}
             self.orbitals = source
@@ -472,16 +481,114 @@ class MoleculeDisplay(QWidget):
             self.molecule_widget.model.geometry.set_sphere_resolution(NucleiActor.STATIC_SPHERE_RESOLUTION)
             self.molecule_widget.update_geometry(self._equilibrium_atoms)
 
+    # Playback of an optimisation: steps shown per second. Positions between steps are linearly
+    # interpolated, so the motion is smooth whatever the number of steps; the final geometry is
+    # held for one step's time before the loop restarts.
+    TRAJECTORY_STEPS_PER_SECOND = 2.0
+
+    def set_trajectory_step(self, step: int):
+        r"""Show the geometry of one step of the optimisation (0 is the starting geometry), stopping any playback."""
+        self._stop_trajectory_playback()
+        frames = self.metadata['trajectory']
+        step = max(0, min(len(frames) - 1, int(step)))
+        self.trajectory_step = step
+        if step != len(frames) - 1 and self.vibration_animating:
+            # Vibrations belong to the final geometry only
+            self.set_vibration_animate(False)
+        self.molecule_widget.update_geometry(frames[step]['atoms'])
+        self.right_panel.refresh()
+
+    def set_trajectory_play(self, play: bool):
+        if play:
+            self._start_trajectory_playback()
+        else:
+            self._stop_trajectory_playback()
+        self.right_panel.refresh()
+
+    def update_trajectory(self, structure: Structure) -> bool:
+        r"""Take in a longer version of the optimisation trajectory already displayed (as a running
+        job takes more steps), keeping the selected step, any playback and the camera. If the user
+        was looking at the latest geometry, follow it. Returns False, changing nothing, if
+        `structure` isn't such an update, in which case the caller should make a new display."""
+        old = self.metadata.get('trajectory')
+        new = structure.trajectory
+        if not old or not new or 'vibrations' in self.metadata or (structure.vibrations and structure.vibrations.modes):
+            return False
+        if len(new[0]['atoms']) != len(old[0]['atoms']) or any(
+                a['atomic_number'] != b['atomic_number'] for a, b in zip(new[0]['atoms'], old[0]['atoms'])):
+            return False
+        following = self.trajectory_step == len(old) - 1
+        self.metadata['trajectory'] = new
+        self.trajectory_step = len(new) - 1 if following else min(self.trajectory_step, len(new) - 1)
+        self.right_panel.set_trajectory(new)
+        if not self.trajectory_playing:
+            self.molecule_widget.update_geometry(new[self.trajectory_step]['atoms'])
+        self.right_panel.refresh()
+        return True
+
+    def _start_trajectory_playback(self):
+        frames = self.metadata.get('trajectory')
+        if not frames or self.trajectory_playing:
+            return
+        if self.vibration_animating:
+            self.set_vibration_animate(False)
+        self.trajectory_playing = True
+        self._trajectory_position = 0.0 if self.trajectory_step >= len(frames) - 1 else float(self.trajectory_step)
+        self._trajectory_clock = QElapsedTimer()
+        self._trajectory_clock.start()
+        self._trajectory_t = 0.0
+        self.molecule_widget.model.geometry.set_sphere_resolution(self.VIBRATION_ANIMATING_SPHERE_RESOLUTION)
+        if self._trajectory_timer is None:
+            self._trajectory_timer = QTimer(self)
+            self._trajectory_timer.timeout.connect(self._advance_trajectory_playback)
+        self._trajectory_timer.start(self.VIBRATION_FRAME_INTERVAL_MS)
+
+    def _advance_trajectory_playback(self):
+        frames = self.metadata['trajectory']
+        n = len(frames)
+        t = self._trajectory_clock.elapsed() / 1000.0
+        self._trajectory_position = (self._trajectory_position +
+                                     (t - self._trajectory_t) * self.TRAJECTORY_STEPS_PER_SECOND) % n
+        self._trajectory_t = t
+        position = self._trajectory_position
+        lower = int(position)
+        if lower >= n - 1:
+            atoms = frames[-1]['atoms']
+        else:
+            atoms = interpolate_atoms(frames[lower]['atoms'], frames[lower + 1]['atoms'], position - lower)
+        self.molecule_widget.update_geometry(atoms)
+        step = min(n - 1, int(round(position)))
+        if step != self.trajectory_step:
+            self.trajectory_step = step
+            self.right_panel.refresh()
+
+    def _stop_trajectory_playback(self):
+        if not self.trajectory_playing:
+            return
+        self.trajectory_playing = False
+        if self._trajectory_timer is not None:
+            self._trajectory_timer.stop()
+        # Settle on the nearest whole step, at full quality
+        self.molecule_widget.model.geometry.set_sphere_resolution(NucleiActor.STATIC_SPHERE_RESOLUTION)
+        self.molecule_widget.update_geometry(self.metadata['trajectory'][self.trajectory_step]['atoms'])
+        self.right_panel.refresh()
+
     def hideEvent(self, event):
         # Pause the animation timer while this tab isn't visible so a
         # replaced/hidden MoleculeDisplay (see MyTabWidget.removeTab, which
         # doesn't delete the old widget) doesn't keep re-rendering forever.
         if self._vibration_timer is not None:
             self._vibration_timer.stop()
+        if self._trajectory_timer is not None:
+            self._trajectory_timer.stop()
         super().hideEvent(event)
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self.trajectory_playing and self._trajectory_timer is not None:
+            # hideEvent only paused the timer; don't count the time spent hidden
+            self._trajectory_t = self._trajectory_clock.elapsed() / 1000.0
+            self._trajectory_timer.start(self.VIBRATION_FRAME_INTERVAL_MS)
         if self.vibration_animating and self._vibration_timer is not None:
             # Re-baseline the phase against the current (not-yet-reset) clock before
             # restarting it -- same technique as set_vibration_frequency_scaling -- so the
@@ -668,6 +775,8 @@ class ControlPanel(QWidget):
         self.refresh()
 
     def refresh(self):
+        if hasattr(self, 'traj_step_slider'):
+            self._refresh_trajectory()
         if hasattr(self, 'energy_widget'):
             if hasattr(self.parent.orbital, 'energy'):
                 self.energy_widget.setText(str(self.parent.orbital.energy))
@@ -679,6 +788,38 @@ class ControlPanel(QWidget):
             else:
                 self.occupation_widget.setText('None')
         pass
+
+    def set_trajectory(self, frames: list):
+        r"""Show a (longer) trajectory in the optimisation controls."""
+        self.traj_graph.set_data([f.get('energy') for f in frames], [f.get('gradient') for f in frames])
+        self.traj_step_slider.blockSignals(True)
+        self.traj_step_slider.setMaximum(len(frames) - 1)
+        self.traj_step_slider.blockSignals(False)
+
+    def _refresh_trajectory(self):
+        r"""Bring the optimisation controls (and the vibration controls, which only apply to the final geometry) in step with the display's state."""
+        parent = self.parent
+        frames = parent.metadata['trajectory']
+        step = parent.trajectory_step
+        frame = frames[step]
+        for widget, value in ((self.traj_step_slider, step), (self.traj_play_checkbox, parent.trajectory_playing)):
+            widget.blockSignals(True)
+            if widget is self.traj_step_slider:
+                widget.setValue(value)
+            else:
+                widget.setChecked(value)
+            widget.blockSignals(False)
+        self.traj_graph.set_step(step)
+        self.traj_step_label.setText(f'{step}/{len(frames) - 1}')
+        self.traj_energy_label.setText('\u2014' if frame.get('energy') is None else f'{frame["energy"]:.8f}')
+        self.traj_gradient_label.setText('\u2014' if frame.get('gradient') is None else f'{frame["gradient"]:.2e}')
+        if hasattr(self, 'vibration_widgets'):
+            enabled = not parent.trajectory_playing and step == len(frames) - 1
+            for widget in self.vibration_widgets:
+                widget.setEnabled(enabled)
+            self.vibration_animate_checkbox.blockSignals(True)
+            self.vibration_animate_checkbox.setChecked(parent.vibration_animating)
+            self.vibration_animate_checkbox.blockSignals(False)
 
     def set_status(self, text: str | None):
         r"""Shows/hides a status line (eg. while an orbital cube is being computed
@@ -695,7 +836,9 @@ class ControlPanel(QWidget):
         while w := self.findChild(QWidget):
             w.setParent(None)
 
-        if 'vibrations' in metadata:
+        if 'trajectory' in metadata:
+            self.layout.addWidget(QLabel('Optimisation'), alignment=Qt.AlignCenter)
+        elif 'vibrations' in metadata:
             self.layout.addWidget(QLabel('Vibrations'),
                                   alignment=Qt.AlignCenter)
         if 'method' in metadata and 'type' in metadata:
@@ -713,6 +856,39 @@ class ControlPanel(QWidget):
         self.layout.addStretch()
         # self.control_layout.addWidget(QLabel('Orbitals'),0,0)
 
+        if 'trajectory' in metadata:
+            n_steps = len(metadata['trajectory'])
+            step_slider = mySlider(self)
+            step_slider.setMaximum(n_steps - 1)
+            step_slider.setValue(self.parent.trajectory_step)
+            step_slider.valueChanged.connect(self.parent.set_trajectory_step)
+            self.traj_step_slider = step_slider
+            self.traj_step_label = QLabel()
+            self.traj_step_label.setMinimumWidth(self.traj_step_label.fontMetrics().horizontalAdvance(
+                f'{n_steps - 1}/{n_steps - 1}') + 4)
+            step_row = QHBoxLayout()
+            step_row.setContentsMargins(0, 0, 0, 0)
+            step_row.addWidget(step_slider)
+            step_row.addWidget(self.traj_step_label)
+            self.control_layout.add('Step', step_row)
+            self.traj_energy_label = QLabel()
+            self.control_layout.add('Energy', self.traj_energy_label)
+            self.traj_gradient_label = QLabel()
+            self.control_layout.add('Gradient', self.traj_gradient_label)
+            self.traj_play_checkbox = QCheckBox()
+            self.traj_play_checkbox.toggled.connect(self.parent.set_trajectory_play)
+            self.control_layout.add('Animate', self.traj_play_checkbox)
+            self.traj_graph = OptimisationGraph([f.get('energy') for f in metadata['trajectory']],
+                                                [f.get('gradient') for f in metadata['trajectory']])
+            self.traj_graph.set_step(self.parent.trajectory_step)
+            self.traj_graph.stepSelected.connect(self.parent.set_trajectory_step)
+            self.control_layout.addWidget(self.traj_graph, self.control_layout.row, 0, 1, 2)
+            self.control_layout.row += 1
+            if 'vibrations' in metadata and metadata['vibrations'].modes:
+                self.control_layout.addWidget(QLabel('Vibrations'), self.control_layout.row, 0, 1, 2,
+                                              alignment=Qt.AlignCenter)
+                self.control_layout.row += 1
+
         if 'vibrations' in metadata and metadata['vibrations'].modes:
             vibration_selector = QComboBox()
             for i, mode in enumerate(metadata['vibrations'].modes):
@@ -720,8 +896,11 @@ class ControlPanel(QWidget):
             vibration_selector.setCurrentIndex(self.parent.vibrational_mode)
             vibration_selector.currentIndexChanged.connect(self.parent.set_vibration)
             self.control_layout.add('Normal mode', vibration_selector)
+            self.vibration_widgets = [vibration_selector]
 
             animate_checkbox = QCheckBox()
+            self.vibration_animate_checkbox = animate_checkbox
+            self.vibration_widgets.append(animate_checkbox)
             animate_checkbox.setChecked(self.parent.vibration_animating)
             animate_checkbox.toggled.connect(self.parent.set_vibration_animate)
             self.control_layout.add('Animate', animate_checkbox)
@@ -732,6 +911,7 @@ class ControlPanel(QWidget):
                                      math.log(self.parent.VIBRATION_SPEED_SLIDER_MAXIMUM /
                                              self.parent.VIBRATION_SPEED_SLIDER_MINIMUM)))
             speed_slider.valueChanged.connect(self.parent.set_vibration_frequency_scaling)
+            self.vibration_widgets.append(speed_slider)
             self.control_layout.add('Speed', speed_slider)
         if hasattr(self.parent, 'orbitals'):
             orbital_selector = QComboBox()
