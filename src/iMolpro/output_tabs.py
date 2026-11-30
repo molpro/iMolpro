@@ -211,6 +211,7 @@ class OutputTabWidget(MyTabWidget):
             self.clear()
             self.run_directory = self.parent.project.run_directory
             self._xml_mtime = None
+            self._last_initial_structure = None
             self._focus_pending = True  # see the end of this method
             self._focus_attempts = 0
             self._milestone_steps = 0
@@ -262,6 +263,10 @@ class OutputTabWidget(MyTabWidget):
                 self._last_structure_parse_error = None
             # print('initial structure',initial_structure)
             # print('final structure',final_structure)
+            if initial_structure is not None:
+                # Remembered across ticks: the input-structure tab below needs it on the ticks when the
+                # xml file has not changed, or could not be read, and so initial_structure is not set.
+                self._last_initial_structure = initial_structure
             final_structure_tab_label = 'current structure'
             initial_structure_tab_label = 'initial structure'
             if final_structure is not None and (not hasattr(self,
@@ -308,11 +313,15 @@ class OutputTabWidget(MyTabWidget):
                 input_structure_tab_label = 'input structure'
                 atoms = atoms_from_xyz(input_xyz)
                 # print('self.initial_structure',self.initial_structure)
-                test = 'initial_structure' in locals() and initial_structure is not None and atoms is not None
+                # Whether the input geometry is the one already shown as the initial structure. This must
+                # not depend on whether the xml file happened to change on this tick: the tab would
+                # otherwise be removed on those ticks and put back on the others, flickering while a job runs.
+                last_initial_structure = getattr(self, '_last_initial_structure', None)
+                test = last_initial_structure is not None and atoms is not None
                 if test:
                     for i, atom in enumerate(atoms):
                         test = test and all(
-                            [abs(initial_structure.atoms[i]['xyz'][k] - atom['xyz'][k]) < 1e-7 for k in range(3)])
+                            [abs(last_initial_structure.atoms[i]['xyz'][k] - atom['xyz'][k]) < 1e-7 for k in range(3)])
                 if test:
                     if input_structure_tab_label in tab_names:
                         self.removeTab(self.indexOfTab(input_structure_tab_label))
