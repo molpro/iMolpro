@@ -156,19 +156,24 @@ def optimization_trajectory(root) -> list[dict] | None:
             arrays = child.xpath('.//cml:atomArray', namespaces=ns)
             if not arrays:
                 continue
-            energies = child.xpath(".//molpro-output:property[@name='Energy']/@value", namespaces=ns)
-            current = {'atoms': atoms_from_atom_array_node(arrays[0]),
-                       'energy': _float_or_none(energies[-1]) if energies else None,
+            # The energy is not taken from this jobstep: when the optimisation is of a correlated method,
+            # it is only the step's (Hartree-Fock) reference calculation, and the energy being optimised
+            # comes from a following jobstep. The <opt> element after the step gives it.
+            current = {'atoms': atoms_from_atom_array_node(arrays[0]), 'energy': None,
                        'gradient': None, 'convergence': None, 'listed': True}
             frames.append(current)
         elif tag == 'opt' and current is not None:
             if not current['listed']:  # the starting geometry, when no step is made at it
                 frames.append(current)
                 current['listed'] = True
-            if current['energy'] is None:
-                current['energy'] = _float_or_none(child.get('energy'))
+            current['energy'] = _float_or_none(child.get('energy'))  # of the method being optimised
             current['gradient'] = _float_or_none(child.get('gradient'))
             current['convergence'] = _float_or_none(child.get('convergence'))
+    # The converged geometry has no <opt>, as it is not differentiated; its energy is that of the
+    # molecule that the optimisation ends with, which is again of the method being optimised.
+    if frames and frames[-1]['energy'] is None:
+        for child in optimisation.xpath('./molpro-output:molecule', namespaces=ns)[-1:]:
+            frames[-1]['energy'] = _float_or_none(child.get('energy'))
     for frame in frames:
         del frame['listed']
 
