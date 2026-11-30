@@ -741,7 +741,7 @@ class MoleculeDisplay(QWidget):
         if step != len(frames) - 1 and self.vibration_animating:
             # Vibrations belong to the final geometry only
             self.set_vibration_animate(False)
-        self.molecule_widget.update_geometry(frames[step]['atoms'])
+        self.molecule_widget.update_geometry(frames[step]['atoms'], reconnect=True)
         self.right_panel.refresh()
 
     def set_trajectory_play(self, play: bool):
@@ -768,7 +768,7 @@ class MoleculeDisplay(QWidget):
         self.trajectory_step = len(new) - 1 if following else min(self.trajectory_step, len(new) - 1)
         self.right_panel.set_trajectory(new)
         if not self.trajectory_playing:
-            self.molecule_widget.update_geometry(new[self.trajectory_step]['atoms'])
+            self.molecule_widget.update_geometry(new[self.trajectory_step]['atoms'], reconnect=True)
         self.right_panel.refresh()
         return True
 
@@ -802,7 +802,7 @@ class MoleculeDisplay(QWidget):
             atoms = frames[-1]['atoms']
         else:
             atoms = interpolate_atoms(frames[lower]['atoms'], frames[lower + 1]['atoms'], position - lower)
-        self.molecule_widget.update_geometry(atoms)
+        self.molecule_widget.update_geometry(atoms, reconnect=True)
         step = min(n - 1, int(round(position)))
         if step != self.trajectory_step:
             self.trajectory_step = step
@@ -816,7 +816,8 @@ class MoleculeDisplay(QWidget):
             self._trajectory_timer.stop()
         # Settle on the nearest whole step, at full quality
         self.molecule_widget.model.geometry.set_sphere_resolution(NucleiActor.STATIC_SPHERE_RESOLUTION)
-        self.molecule_widget.update_geometry(self.metadata['trajectory'][self.trajectory_step]['atoms'])
+        self.molecule_widget.update_geometry(self.metadata['trajectory'][self.trajectory_step]['atoms'],
+                                             reconnect=True)
         self.right_panel.refresh()
 
     def hideEvent(self, event):
@@ -884,9 +885,11 @@ class MoleculeWidget(StyledWidget):
         self.nucleus_labels.SetVisibility(show)
         self.scene.GetRenderWindow().GetInteractor().Render()
 
-    def update_geometry(self, atoms: list[dict]):
-        r"""Reposition the nuclei/bond actors (and, if shown, the atom-label actor) to a new set of atomic coordinates, without rebuilding the whole model. Used for vibrational-mode animation."""
-        self.model.geometry.update(atoms)
+    def update_geometry(self, atoms: list[dict], reconnect: bool = False):
+        r"""Reposition the nuclei/bond actors (and, if shown, the atom-label actor) to a new set of atomic coordinates, without rebuilding the whole model. Used for vibrational-mode animation, where the bonds stay as they were, and, with `reconnect`, for the steps of an optimisation, where the connectivity is evaluated afresh so that bonds form and break."""
+        for actor in self.model.geometry.update(atoms, reconnect):
+            self.model.AddItem(actor)
+            self.scene.Add(actor)
         if self.nucleus_labels.GetVisibility():
             self.nucleus_labels.update(atoms)
         self.scene.GetRenderWindow().GetInteractor().Render()
@@ -1709,6 +1712,19 @@ def atoms_to_polydata(atoms: list[dict], atomic_number=None) -> vtkPolyData:
     return polydata
 
 
+def bonded_pairs(atoms: list[dict]) -> list[tuple[int, int]]:
+    r"""The pairs (i, j), i > j, of atoms that are close enough to be drawn as bonded: closer than
+    1/0.9 times the sum of their covalent radii."""
+    if len(atoms) < 2:
+        return []
+    xyz = np.array([atom['xyz'] for atom in atoms], dtype=float)
+    radii = np.array([covalent_radii[atom['atomic_number']] for atom in atoms], dtype=float)
+    distance = np.linalg.norm(xyz[:, None, :] - xyz[None, :, :], axis=-1)
+    bonded = 0.9 * distance / ANGSTROM_TO_BOHR < radii[:, None] + radii[None, :]
+    i, j = np.nonzero(np.tril(bonded, -1))
+    return [(int(a), int(b)) for a, b in zip(i, j)]
+
+
 class BondActorCollection(vtkActorCollection):
     def __init__(self, source: list[dict] | CubeData, bond_radius=.3, bond_colour=(1.0, 1.0, 1.0)):
         self.bond_colour = bond_colour
@@ -1722,25 +1738,43 @@ class BondActorCollection(vtkActorCollection):
         # Bonds are stored as atom indices, not the atom dicts themselves, so that
         # update() can move them to follow a new (distinct) list of atom coordinates
         # -- eg an animation frame -- while keeping the connectivity computed here.
+        # An actor, once made for a pair of atoms, is kept (hidden when the atoms are not bonded)
+        # and reused if they become bonded again.
         self.bonds = []
+        self.actors = {}
         self.atoms = source
-        angstrom = ANGSTROM_TO_BOHR
-        for i, iatom in enumerate(self.atoms):
-            for j, jatom in enumerate(self.atoms[:i]):
-                distance = np.linalg.norm(np.array(iatom['xyz']) - np.array(jatom['xyz']))
-                if 0.9 * distance / angstrom < covalent_radii[iatom['atomic_number']] + covalent_radii[
-                    jatom['atomic_number']]:
-                    actor = BondActor(iatom['xyz'], jatom['xyz'], radius=self.bond_radius, colour=self.bond_colour)
-                    self.AddItem(actor)
-                    self.bonds.append((i, j, actor))
+        self._connect(bonded_pairs(source))
 
-    def update(self, source: list[dict] | CubeData):
+    def _connect(self, pairs: list[tuple[int, int]]) -> list:
+        r"""Show the bonds between `pairs` of atoms (positioned from self.atoms), hiding any others.
+        Returns the actors newly made."""
+        new_actors = []
+        wanted = set(pairs)
+        for key, actor in self.actors.items():
+            actor.SetVisibility(key in wanted)
+        self.bonds = []
+        for i, j in pairs:
+            actor = self.actors.get((i, j))
+            if actor is None:
+                actor = BondActor(self.atoms[i]['xyz'], self.atoms[j]['xyz'], radius=self.bond_radius,
+                                  colour=self.bond_colour)
+                self.actors[(i, j)] = actor
+                self.AddItem(actor)
+                new_actors.append(actor)
+            self.bonds.append((i, j, actor))
+        return new_actors
+
+    def update(self, source: list[dict] | CubeData, reconnect: bool = False) -> list:
+        r"""Move the bonds to follow new atomic coordinates. With `reconnect`, the connectivity is evaluated
+        afresh for the new geometry, so that bonds form and break; the actors newly made for this
+        are returned, for the caller to add to the scene."""
         if isinstance(source, CubeData):
-            self.update(source.atoms)
-            return
+            return self.update(source.atoms, reconnect)
         self.atoms = source
+        new_actors = self._connect(bonded_pairs(source)) if reconnect else []
         for i, j, actor in self.bonds:
             actor.update(source[i]['xyz'], source[j]['xyz'])
+        return new_actors
 
 
 class CubeActor(vtkActor):
@@ -1847,13 +1881,19 @@ class GeometryActorCollection(vtkActorCollection):
                 d['xyz'] = [d['xyz'][i] * 1.5 for i in range(3)]
             self.update(geom2)
 
-    def update(self, source: dict | CubeData):
+    def update(self, source: dict | CubeData, reconnect: bool = False) -> list:
+        r"""Move the nuclei and bonds to new atomic coordinates; see BondActorCollection.update() for
+        `reconnect`. Returns any bond actors newly made, which are also added to this collection."""
         geom = source.atoms if isinstance(source, CubeData) else source
         for item in self:
             if isinstance(item, NucleiActor):
                 item.update_data(geom)
+        new_actors = []
         if hasattr(self, 'bond_actor_collection'):
-            self.bond_actor_collection.update(geom)
+            new_actors = self.bond_actor_collection.update(geom, reconnect)
+        for actor in new_actors:
+            self.AddItem(actor)
+        return new_actors
 
     def set_sphere_resolution(self, resolution: int):
         for item in self:
