@@ -136,28 +136,41 @@ def optimization_trajectory(root) -> list[dict] | None:
     if not optimisations:
         return None
     optimisation = optimisations[-1]
-    opts = optimisation.xpath('./molpro-output:opt', namespaces=ns)
 
+    # Walk the optimisation in document order. Each <opt> element, written after a gradient
+    # evaluation, describes the most recent geometry before it. Which that is depends on how the
+    # job is laid out: usually the first <opt> precedes every step, and describes the geometry the
+    # optimisation started from (the last one in the output before it), but with eg procedures the
+    # optimisation begins with a step at that very geometry, and the first <opt> follows it.
     frames = []
+    current = None  # the frame the next <opt> describes
     start = optimisation.xpath('preceding::cml:atomArray[1]', namespaces=ns)
-    has_start = len(start) > 0
-    if has_start:
-        frames.append({'atoms': atoms_from_atom_array_node(start[0]),
-                       'energy': _float_or_none(opts[0].get('energy')) if opts else None})
-    for step in optimisation.xpath('./molpro-output:jobstep', namespaces=ns):
-        arrays = step.xpath('.//cml:atomArray', namespaces=ns)
-        if not arrays:
+    if start:
+        current = {'atoms': atoms_from_atom_array_node(start[0]), 'energy': None, 'gradient': None,
+                   'convergence': None, 'listed': False}
+    for child in optimisation:
+        if not isinstance(child.tag, str):
             continue
-        energies = step.xpath(".//molpro-output:property[@name='Energy']/@value", namespaces=ns)
-        frames.append({'atoms': atoms_from_atom_array_node(arrays[0]),
-                       'energy': _float_or_none(energies[-1]) if energies else None})
-    # Molpro's <opt> element after each gradient evaluation describes the geometry that gradient
-    # was computed at: the starting geometry first, then each step in turn.
-    for i, frame in enumerate(frames):
-        j = i if has_start else i + 1
-        opt = opts[j] if j < len(opts) else None
-        frame['gradient'] = _float_or_none(opt.get('gradient')) if opt is not None else None
-        frame['convergence'] = _float_or_none(opt.get('convergence')) if opt is not None else None
+        tag = lxml.etree.QName(child).localname
+        if tag == 'jobstep':
+            arrays = child.xpath('.//cml:atomArray', namespaces=ns)
+            if not arrays:
+                continue
+            energies = child.xpath(".//molpro-output:property[@name='Energy']/@value", namespaces=ns)
+            current = {'atoms': atoms_from_atom_array_node(arrays[0]),
+                       'energy': _float_or_none(energies[-1]) if energies else None,
+                       'gradient': None, 'convergence': None, 'listed': True}
+            frames.append(current)
+        elif tag == 'opt' and current is not None:
+            if not current['listed']:  # the starting geometry, when no step is made at it
+                frames.append(current)
+                current['listed'] = True
+            if current['energy'] is None:
+                current['energy'] = _float_or_none(child.get('energy'))
+            current['gradient'] = _float_or_none(child.get('gradient'))
+            current['convergence'] = _float_or_none(child.get('convergence'))
+    for frame in frames:
+        del frame['listed']
 
     if not frames:
         return None
