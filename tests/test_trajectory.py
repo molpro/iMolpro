@@ -132,3 +132,38 @@ def test_intermediate_optimisation_nodes():
     nodes = {n.get('id'): n for n in root.iter('{http://www.molpro.net/schema/molpro-output}orbitals')}
     assert is_intermediate_optimisation_node(nodes['step'])
     assert not is_intermediate_optimisation_node(nodes['result'])
+
+
+def _optimisation_xml(bond_lengths, step_first):
+    r"""An optimisation visiting bond_lengths, with a gradient norm of 10, 20, ... at each geometry, and
+    the last one (the converged geometry) not having had its gradient evaluated. Molpro lays this out in
+    two ways: the optimisation either begins with the <opt> of the geometry it started from, and the SCF
+    of each step follows its predecessor's <opt> (step_first=False); or it begins with a step at that
+    geometry, which is followed by its <opt> (step_first=True)."""
+    def step(i):
+        return (f'<jobstep command="HF-SCF"><cml:molecule>{_atoms(bond_lengths[i], shift=10.0 * i)}</cml:molecule>'
+                f'<property name="Energy" value="{-1.0 - 0.1 * i}"/></jobstep>')
+
+    def opt(i):
+        return f'<gradient/><opt energy="{-1.0 - 0.1 * i}" gradient="{10.0 * (i + 1)}" convergence="{i + 1}"/>'
+
+    n = len(bond_lengths)
+    start = f'<jobstep command="HF-SCF"><cml:molecule>{_atoms(bond_lengths[0])}</cml:molecule></jobstep>'
+    if step_first:
+        body = ''.join(step(i) + (opt(i) if i < n - 1 else '') for i in range(n))
+    else:
+        body = opt(0) + ''.join(step(i) + (opt(i) if i < n - 1 else '') for i in range(1, n))
+    return lxml.etree.fromstring(
+        f'<molpro {NS}><job>{start}<jobstep command="OPTG">{body}</jobstep></job></molpro>')
+
+
+@pytest.mark.parametrize('step_first', [False, True])
+def test_trajectory_pairs_each_geometry_with_its_own_gradient(step_first):
+    frames = optimization_trajectory(_optimisation_xml([2.0, 1.8, 1.5, 1.2, 1.1], step_first))
+    assert len(frames) == 5  # the starting geometry is not counted twice
+    assert [f['energy'] for f in frames] == pytest.approx([-1.0, -1.1, -1.2, -1.3, -1.4])
+    # only the converged geometry has no gradient
+    assert [f['gradient'] for f in frames] == [10.0, 20.0, 30.0, 40.0, None]
+    assert [f['convergence'] for f in frames] == [1.0, 2.0, 3.0, 4.0, None]
+    bond = [math.dist(f['atoms'][0]['xyz'], f['atoms'][1]['xyz']) / ANGSTROM_TO_BOHR for f in frames]
+    assert bond == pytest.approx([2.0, 1.8, 1.5, 1.2, 1.1])
