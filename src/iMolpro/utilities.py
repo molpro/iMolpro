@@ -748,6 +748,33 @@ def atoms_from_atom_array_node(atom_array_node) -> list[dict]:
     ]
 
 
+def align_atoms(atoms: list[dict], reference: list[dict]) -> list[dict]:
+    r"""Rigidly rotate and translate `atoms` to best superpose them (least squares, Kabsch) on
+    `reference`, which must describe the same atoms in the same order. Used to stop a sequence
+    of geometries from one optimisation jumping about when played as an animation, since Molpro
+    re-centres (and possibly reorients) the molecule at every step. Returns new atom dicts;
+    the input is not modified. If the two lists don't match in length, `atoms` is returned as is."""
+    if len(atoms) != len(reference) or len(atoms) == 0:
+        return atoms
+    p = numpy.array([a['xyz'] for a in atoms], dtype=float)
+    q = numpy.array([a['xyz'] for a in reference], dtype=float)
+    p_centre, q_centre = p.mean(axis=0), q.mean(axis=0)
+    u, _, vt = numpy.linalg.svd((p - p_centre).T @ (q - q_centre))
+    # Guard against a reflection, which isn't a rigid motion
+    d = numpy.sign(numpy.linalg.det(vt.T @ u.T)) or 1.0
+    rotation = vt.T @ numpy.diag([1.0, 1.0, d]) @ u.T
+    aligned = (p - p_centre) @ rotation.T + q_centre
+    return [{'atomic_number': a['atomic_number'], 'xyz': [float(x) for x in xyz]} for a, xyz in zip(atoms, aligned)]
+
+
+def interpolate_atoms(first: list[dict], second: list[dict], fraction: float) -> list[dict]:
+    r"""Linear interpolation of Cartesian positions between two geometries of the same atoms:
+    `first` at fraction=0, `second` at fraction=1."""
+    return [{'atomic_number': a['atomic_number'],
+             'xyz': [x + fraction * (y - x) for x, y in zip(a['xyz'], b['xyz'])]}
+            for a, b in zip(first, second)]
+
+
 def _xml_node_at_instance(nodes, instance, label):
     r"""Return nodes[instance], raising a descriptive IndexError if instance is out of range.
     Shared by the XML-backed CoordinateSet/OrbitalSet/VibrationSet parsers below, each of which
