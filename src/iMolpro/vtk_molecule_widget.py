@@ -16,23 +16,23 @@ from .utilities import ANGSTROM_TO_BOHR, displace_coordinate
 logger = logging.getLogger(__name__)
 
 try:
-    from PySide6.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase
+    from PySide6.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase, QCursor
     from PySide6.QtWidgets import QFileDialog, QPushButton, QColorDialog, QWidget, QLabel, QGridLayout, QHBoxLayout, \
-        QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QDoubleSpinBox, \
+        QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QToolTip, \
         QListWidget, QListWidgetItem, QAbstractItemView
     from PySide6.QtCore import Qt, QSize, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, \
         Signal as pyqtSignal
 except ImportError:
     try:
-        from PyQt6.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase
+        from PyQt6.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase, QCursor
         from PyQt6.QtWidgets import QFileDialog, QPushButton, QColorDialog, QWidget, QLabel, QGridLayout, QHBoxLayout, \
-            QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QDoubleSpinBox, \
+            QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QToolTip, \
             QListWidget, QListWidgetItem, QAbstractItemView
         from PyQt6.QtCore import Qt, QSize, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, pyqtSignal
     except ImportError:
-        from PyQt5.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase
+        from PyQt5.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase, QCursor
         from PyQt5.QtWidgets import QFileDialog, QPushButton, QColorDialog, QWidget, QLabel, QGridLayout, QHBoxLayout, \
-            QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QDoubleSpinBox, \
+            QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QToolTip, \
             QListWidget, QListWidgetItem, QAbstractItemView
         from PyQt5.QtCore import Qt, QSize, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, pyqtSignal
 
@@ -982,73 +982,41 @@ class ControlPanel(QWidget):
                 self.energy_widget = self.control_layout.itemAtPosition(row, 1).widget()
 
             # self.control_layout.addWidget(FixedLabel('Contour:'), row, 0)
-            # Each slider has a number box beside it for entering an exact value. The two are kept
-            # in step with signals blocked, so that moving one doesn't feed back through the other
-            # (which would also round a typed value to the nearest slider step).
+            # The actual values are shown in the sliders' tooltips, which are refreshed (and shown at the
+            # slider, so that they are visible while dragging) whenever a slider moves.
             molecule_widget = self.parent.molecule_widget
-            slider_width = max(60, orbital_selector.minimumWidth() - 75)
+            slider_width = orbital_selector.minimumWidth()
+
+            def show_value_tooltip(slider, text):
+                slider.setToolTip(text)
+                if slider.isSliderDown():
+                    QToolTip.showText(QCursor.pos(), text, slider)
 
             contour_slider = mySlider(self)
             contour_slider.setMaximumWidth(slider_width)
             contour_slider.setValue(molecule_widget.contour_slider_position(float(settings['contour_value'])))
-            contour_box = QDoubleSpinBox(self)
-            contour_box.setDecimals(4)
-            contour_box.setRange(0.0005, 1.0)
-            contour_box.setSingleStep(0.005)
-            contour_box.setKeyboardTracking(False)
-            contour_box.setValue(float(settings['contour_value']))
-            contour_box.setToolTip('Value of the orbital at its contour surface')
 
             def contour_from_slider(position):
                 molecule_widget.set_contour_value(position)
-                contour_box.blockSignals(True)
-                contour_box.setValue(float(settings['contour_value']))
-                contour_box.blockSignals(False)
-                self.update_computed_marks()
-
-            def contour_from_box(value):
-                molecule_widget.apply_contour_value(value)
-                contour_slider.blockSignals(True)
-                contour_slider.setValue(molecule_widget.contour_slider_position(value))
-                contour_slider.blockSignals(False)
+                show_value_tooltip(contour_slider,
+                                   'Contour value: ' + format(float(settings['contour_value']), '.4f'))
                 self.update_computed_marks()
 
             contour_slider.valueChanged.connect(contour_from_slider)
-            contour_box.valueChanged.connect(contour_from_box)
-            contour_layout = QHBoxLayout()
-            contour_layout.addWidget(contour_slider)
-            contour_layout.addWidget(contour_box)
-            self.control_layout.add('Contour value', contour_layout)
+            contour_slider.setToolTip('Contour value: ' + format(float(settings['contour_value']), '.4f'))
+            self.control_layout.add('Contour value', contour_slider)
 
             opacity_slider = mySlider(self)
             opacity_slider.setMaximumWidth(slider_width)
             opacity_slider.setValue(round(float(settings['contour_opacity']) * 100))
-            opacity_box = QDoubleSpinBox(self)
-            opacity_box.setDecimals(2)
-            opacity_box.setRange(0.0, 1.0)
-            opacity_box.setSingleStep(0.05)
-            opacity_box.setKeyboardTracking(False)
-            opacity_box.setValue(float(settings['contour_opacity']))
-            opacity_box.setToolTip('Opacity of the contour surface, from 0 (transparent) to 1 (opaque)')
 
             def opacity_from_slider(position):
                 molecule_widget.set_contour_opacity(position)
-                opacity_box.blockSignals(True)
-                opacity_box.setValue(position * 0.01)
-                opacity_box.blockSignals(False)
-
-            def opacity_from_box(value):
-                molecule_widget.apply_contour_opacity(value)
-                opacity_slider.blockSignals(True)
-                opacity_slider.setValue(round(value * 100))
-                opacity_slider.blockSignals(False)
+                show_value_tooltip(opacity_slider, 'Opacity: ' + format(position * 0.01, '.2f'))
 
             opacity_slider.valueChanged.connect(opacity_from_slider)
-            opacity_box.valueChanged.connect(opacity_from_box)
-            opacity_layout = QHBoxLayout()
-            opacity_layout.addWidget(opacity_slider)
-            opacity_layout.addWidget(opacity_box)
-            self.control_layout.add('Opacity', opacity_layout)
+            opacity_slider.setToolTip('Opacity: ' + format(opacity_slider.value() * 0.01, '.2f'))
+            self.control_layout.add('Opacity', opacity_slider)
 
             if False:
                 resolution_slider = mySlider(self)
