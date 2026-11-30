@@ -19,22 +19,22 @@ try:
     from PySide6.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase, QCursor
     from PySide6.QtWidgets import QFileDialog, QPushButton, QColorDialog, QWidget, QLabel, QGridLayout, QHBoxLayout, \
         QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QToolTip, \
-        QListWidget, QListWidgetItem, QAbstractItemView
-    from PySide6.QtCore import Qt, QSize, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, \
+        QListWidget, QListWidgetItem, QAbstractItemView, QStyledItemDelegate, QStyle, QApplication
+    from PySide6.QtCore import Qt, QSize, QRect, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, \
         Signal as pyqtSignal
 except ImportError:
     try:
         from PyQt6.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase, QCursor
         from PyQt6.QtWidgets import QFileDialog, QPushButton, QColorDialog, QWidget, QLabel, QGridLayout, QHBoxLayout, \
             QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QToolTip, \
-            QListWidget, QListWidgetItem, QAbstractItemView
-        from PyQt6.QtCore import Qt, QSize, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, pyqtSignal
+            QListWidget, QListWidgetItem, QAbstractItemView, QStyledItemDelegate, QStyle, QApplication
+        from PyQt6.QtCore import Qt, QSize, QRect, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, pyqtSignal
     except ImportError:
         from PyQt5.QtGui import QColor, QPalette, QIcon, QPixmap, QPainter, QPen, QFontDatabase, QCursor
         from PyQt5.QtWidgets import QFileDialog, QPushButton, QColorDialog, QWidget, QLabel, QGridLayout, QHBoxLayout, \
             QVBoxLayout, QSlider, QSizePolicy, QComboBox, QLayout, QCheckBox, QToolButton, QToolTip, \
-            QListWidget, QListWidgetItem, QAbstractItemView
-        from PyQt5.QtCore import Qt, QSize, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, pyqtSignal
+            QListWidget, QListWidgetItem, QAbstractItemView, QStyledItemDelegate, QStyle, QApplication
+        from PyQt5.QtCore import Qt, QSize, QRect, QTimer, QElapsedTimer, QObject, QRunnable, QThreadPool, pyqtSignal
 
 try:
     ColorRole = QPalette.ColorRole
@@ -170,28 +170,78 @@ class ItemLayout(QGridLayout):
 _USER_ROLE = getattr(Qt, 'ItemDataRole', Qt).UserRole
 
 
+_PARTS_ROLE = _USER_ROLE + 1
+
+
+class _OrbitalDelegate(QStyledItemDelegate):
+    r"""Draws each line of an OrbitalList as three columns -- name, [occupation], (energy) -- in the
+    ordinary font. Each column is right-justified, so the names and the decimal points line up
+    as they would in a fixed-width font."""
+    PADDING = 4
+
+    def __init__(self, parent, parts: list):
+        super().__init__(parent)
+        metrics = parent.fontMetrics()
+        self.gap = metrics.horizontalAdvance(' ')
+        self.column_widths = [max((metrics.horizontalAdvance(row[i]) for row in parts), default=0) for i in range(3)]
+
+    def text_width(self):
+        return sum(self.column_widths) + self.gap * sum(1 for w in self.column_widths[1:] if w > 0)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setWidth(self.PADDING * 2 + option.decorationSize.width() + self.text_width())
+        return size
+
+    def paint(self, painter, option, index):
+        opt = type(option)(option)
+        self.initStyleOption(opt, index)
+        opt.text = ''  # background, selection and icon only; the columns are drawn below
+        widget = option.widget
+        (widget.style() if widget is not None else QApplication.style()).drawControl(
+            QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        painter.save()
+        painter.setPen(opt.palette.color(ColorRole.HighlightedText if selected else ColorRole.Text))
+        right = option.rect.left() + self.PADDING + option.decorationSize.width() + self.PADDING
+        for width, part in zip(self.column_widths, index.data(_PARTS_ROLE)):
+            if width == 0:
+                continue
+            right += width
+            column = QRect(right - width, option.rect.top(), width, option.rect.height())
+            painter.drawText(column, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), part)
+            right += self.gap
+        painter.restore()
+
+
 class OrbitalList(QListWidget):
     r"""Scrollable list of orbitals, about `visible_rows` lines high, one line per orbital
-    (see orbital_label) in a fixed-width font so the columns line up. Each line carries the
+    (see orbital_label), drawn as aligned columns by _OrbitalDelegate. Each line carries the
     orbital's key (see orbital_key) as item data, and an icon slot used to mark orbitals already computed."""
 
     def __init__(self, orbitals: list, parent=None, visible_rows: int = 10):
         super().__init__(parent)
-        self.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setIconSize(QSize(12, 12))
         id_width = max((len(orbital_name(orbital)) for orbital in orbitals), default=0)
-        for orbital in orbitals:
+        parts = [orbital_label_parts(orbital) for orbital in orbitals]
+        self.setItemDelegate(_OrbitalDelegate(self, parts))
+        for orbital, orbital_parts in zip(orbitals, parts):
             item = QListWidgetItem(_check_mark_icon(False), orbital_label(orbital, id_width))
             item.setData(_USER_ROLE, orbital_key(orbital))
+            item.setData(_PARTS_ROLE, orbital_parts)
             self.addItem(item)
         row_height = self.sizeHintForRow(0) if orbitals else self.fontMetrics().height()
         frame = 2 * self.frameWidth()
         self.setFixedHeight(row_height * min(visible_rows, max(len(orbitals), 1)) + frame)
-        self.setMinimumWidth(self.sizeHintForColumn(0) + self.verticalScrollBar().sizeHint().width() + frame + 4)
+        self.setMinimumWidth(self.sizeHintForColumn(0) + self.verticalScrollBar().sizeHint().width() + frame)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def sizeHint(self):
+        # QListWidget's default preferred width (256) ignores its contents; ask for just what the lines need.
+        return QSize(self.minimumWidth(), super().sizeHint().height())
 
     def orbital_id(self, row: int):
         item = self.item(row)
@@ -319,19 +369,22 @@ def orbitals_in_display_order(orbitals: list) -> list:
                                                  -getattr(orbital, 'energy', 0.0)))
 
 
-def orbital_label(orbital, id_width: int = 0) -> str:
-    r"""Text for an orbital in the selector, eg. '102.1 [1.307] (-0.2921)': its name
-    (number.symmetry, plus spin if resolved, see :func:`orbital_name`), [occupation] and (energy in hartree), each
-    part only if known. The ID is padded to `id_width` characters, so that in a fixed-width font the
-    occupations of a list of orbitals line up."""
-    label = orbital_name(orbital).ljust(id_width)
+def orbital_label_parts(orbital) -> tuple[str, str, str]:
+    r"""The parts of an orbital's line in the selector: its name (number.symmetry, plus spin if
+    resolved, see :func:`orbital_name`), '[occupation]' and '(energy in hartree)'; the last two
+    are empty if not known."""
     occupation = getattr(orbital, 'occupation', None)
-    if occupation is not None:
-        label += f' [{occupation:.3f}]'
     energy = getattr(orbital, 'energy', None)
-    if energy is not None:
-        label += f' ({energy:.4f})'
-    return label
+    return (orbital_name(orbital),
+            '' if occupation is None else f'[{occupation:.3f}]',
+            '' if energy is None else f'({energy:.3f})')
+
+
+def orbital_label(orbital, id_width: int = 0) -> str:
+    r"""Text for an orbital in the selector, eg. '102.1 [1.307] (-0.292)'. The name is
+    right-justified to `id_width` characters, as it is in the list's name column."""
+    name, occupation, energy = orbital_label_parts(orbital)
+    return ' '.join(part for part in (name.rjust(id_width), occupation, energy) if part)
 
 
 FRONTIER_OCCUPATION = 0.5
@@ -874,16 +927,6 @@ class ControlPanel(QWidget):
         self.refresh()
 
     def refresh(self):
-        if hasattr(self, 'energy_widget'):
-            if hasattr(self.parent.orbital, 'energy'):
-                self.energy_widget.setText(str(self.parent.orbital.energy))
-            else:
-                self.energy_widget.setText('None')
-        if hasattr(self, 'occupation_widget'):
-            if hasattr(self.parent.orbital, 'occupation'):
-                self.occupation_widget.setText(str(self.parent.orbital.occupation))
-            else:
-                self.occupation_widget.setText('None')
         if hasattr(self, 'resolution_widget'):
             grid_points = self.parent.grid_points
             self.resolution_widget.setText(str(grid_points))
@@ -973,14 +1016,6 @@ class ControlPanel(QWidget):
                 lambda row: row >= 0 and self.parent.set_orbital(orbital_selector.orbital_id(row)))
             self.control_layout.add_wide('Orbitals', orbital_selector)
 
-            if hasattr(self.parent.orbital, 'occupation'):
-                row = self.control_layout.add('Occupation', QLabel(str(self.parent.orbital.occupation)))
-                self.occupation_widget = self.control_layout.itemAtPosition(row, 1).widget()
-
-            if hasattr(self.parent.orbital, 'energy'):
-                row = self.control_layout.add('Energy', QLabel(str(self.parent.orbital.energy)))
-                self.energy_widget = self.control_layout.itemAtPosition(row, 1).widget()
-
             # self.control_layout.addWidget(FixedLabel('Contour:'), row, 0)
             # The actual values are shown in the sliders' tooltips, which are refreshed (and shown at the
             # slider, so that they are visible while dragging) whenever a slider moves.
@@ -1031,7 +1066,8 @@ class ControlPanel(QWidget):
             resolution_layout = QHBoxLayout()
             # resolution_layout.setContentsMargins(0,0,0,0)
             # resolution_layout.setSpacing(0)
-            coarser_button = QPushButton('-')
+            coarser_button = QToolButton()
+            coarser_button.setText('-')
             resolution_layout.addWidget(coarser_button)
             coarser_button.clicked.connect(lambda: self.parent.set_grid_points('-'))
             # The current number of grid points (see MoleculeDisplay.GRID_POINTS_DEFAULT);
@@ -1039,7 +1075,8 @@ class ControlPanel(QWidget):
             self.resolution_widget = QLabel('', alignment=Qt.AlignCenter)
             self.resolution_widget.setMinimumWidth(30)
             resolution_layout.addWidget(self.resolution_widget)
-            finer_button = QPushButton('+')
+            finer_button = QToolButton()
+            finer_button.setText('+')
             resolution_layout.addWidget(finer_button)
             finer_button.clicked.connect(lambda: self.parent.set_grid_points('+'))
             self.control_layout.add('Resolution', resolution_layout)
@@ -1080,10 +1117,10 @@ class ControlPanel(QWidget):
         button.clicked.connect(lambda: self.parent.molecule_widget.set_background_colour(
             QColorDialog.getColor(initial=QColor(*self.parent.molecule_widget.background_colour), parent=self,
                                   title='Choose background colour')))
-        self.control_layout.add('Background colour', colour_selection)
+        self.control_layout.add('Background', colour_selection)
 
-        export_button = QPushButton('Choose file')
-        self.control_layout.add('Export image', export_button)
+        export_button = QPushButton('Export')
+        self.control_layout.add('PDF', export_button)
         export_button.clicked.connect(lambda: self.parent.molecule_widget.scene.export_image())
 
         # self.control_layout.addStretch()
