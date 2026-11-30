@@ -21,6 +21,7 @@ except:
     South = QTabWidget.South
 
 from .draggabletabwidget import DraggableTabWidget
+from .project import milestone_jobstep_count, is_intermediate_optimisation_node
 from .utilities import ViewFile, atoms_from_xyz
 from .vtk_molecule_widget import MoleculeDisplay, orbital_key
 
@@ -186,6 +187,8 @@ class OutputTabWidget(MyTabWidget):
         super().__init__(parent)
         self.parent = parent
         self.run_directory = None
+        self._focus_pending = True  # whether to choose a tab to show
+        self._milestone_steps = 0  # optimisations etc in the output, see project.MILESTONE_COMMANDS
         self.suffixes = {'inp', 'out', }
         self.refresh()
 
@@ -208,6 +211,9 @@ class OutputTabWidget(MyTabWidget):
             self.clear()
             self.run_directory = self.parent.project.run_directory
             self._xml_mtime = None
+            self._focus_pending = True  # see the end of this method
+            self._focus_attempts = 0
+            self._milestone_steps = 0
         # print('discover_tab_sources', run_directory)
 
         self.output_panes = {}
@@ -234,6 +240,8 @@ class OutputTabWidget(MyTabWidget):
         self._xml_mtime = xml_mtime
 
         if xml_exists and xml_changed:
+            if self._focus_pending:
+                self._milestone_steps = milestone_jobstep_count(xml_filename)
             try:
                 # get input geometry maybe
                 # get final geometry
@@ -254,15 +262,27 @@ class OutputTabWidget(MyTabWidget):
                 self._last_structure_parse_error = None
             # print('initial structure',initial_structure)
             # print('final structure',final_structure)
-            final_structure_tab_label = 'final structure'
+            final_structure_tab_label = 'current structure'
             initial_structure_tab_label = 'initial structure'
             if final_structure is not None and (not hasattr(self,
                                                             'final_structure') or self.final_structure != final_structure or final_structure_tab_label not in tab_names):
+                existing = self.widget(self.indexOfTab(final_structure_tab_label)) \
+                    if final_structure_tab_label in tab_names else None
                 self.final_structure = final_structure
-                if final_structure_tab_label in tab_names:
-                    self.removeTab(self.indexOfTab(final_structure_tab_label))
-                # print('new tab','final structure', final_structure_tab_label)
-                self.addTab(MoleculeDisplay(final_structure, self.parent), final_structure_tab_label)
+                # A running optimisation grows its trajectory: extend the display in place, rather than
+                # replacing it, so that the user's selected step, playback and view are kept.
+                if not (isinstance(existing, MoleculeDisplay) and existing.update_trajectory(final_structure)):
+                    # The replacement takes the old tab's place, and the user's attention if it had it
+                    old_index = self.indexOfTab(final_structure_tab_label) if existing is not None else -1
+                    was_current = old_index != -1 and self.currentIndex() == old_index
+                    if old_index != -1:
+                        self.removeTab(old_index)
+                    # print('new tab','final structure', final_structure_tab_label)
+                    self.addTab(MoleculeDisplay(final_structure, self.parent), final_structure_tab_label)
+                    if old_index != -1:
+                        self.tabBar().moveTab(self.count() - 1, old_index)
+                        if was_current:
+                            self.setCurrentIndex(old_index)
             # Whether a final-structure tab exists *right now* -- not final_structure is None
             # (only this tick's read, which stays None on this run_directory once a final
             # structure has been read successfully in the past, so wrongly permits an
@@ -327,6 +347,8 @@ class OutputTabWidget(MyTabWidget):
                     if not orbitals:
                         continue
                     orbitals_node = orbitals[0].node.getparent()
+                    if is_intermediate_optimisation_node(orbitals_node):
+                        continue  # not of interest: only the result of the optimisation is shown
                     metadata = dict(orbitals_node.attrib)
                     spin = metadata.get('spin', '').lower()
                     if spin in ('alpha', 'beta'):
@@ -362,6 +384,36 @@ class OutputTabWidget(MyTabWidget):
                     labels[label] = 1
                 if label not in tab_names:
                     self.addTab(LazyOrbitalTab(orbitals, self, metadata=metadata), label)
+
+        if self._focus_pending:
+            self._choose_focus()
+
+    # How many refresh() calls to wait for the structure tab to appear, before giving up on it
+    FOCUS_STRUCTURE_PATIENCE = 5
+
+    def _choose_focus(self):
+        r"""Choose which tab to show, once for each run directory so as not to override what the user
+        chooses afterwards. After a geometry optimisation or Hessian evaluation (or while one is
+        running, as soon as it starts) that is the structure; otherwise it is the output text,
+        once the job has finished (or straight away, for an existing project)."""
+        running = getattr(self.parent.project, 'status', None) in ('running', 'waiting')
+        out_index = self.indexOfTab(self.label('out'))
+        structure_index = self.indexOfTab('current structure')
+        wants_structure = self._milestone_steps > 0
+        if running and not wants_structure:
+            return
+        if out_index == -1 and structure_index == -1:
+            return  # nothing to show yet
+        if wants_structure and structure_index == -1:
+            # It is made from the same output, so should be along in a moment
+            self._focus_attempts += 1
+            if self._focus_attempts <= self.FOCUS_STRUCTURE_PATIENCE or running:
+                return
+        self._focus_attempts = 0
+        self._focus_pending = False
+        index = structure_index if wants_structure and structure_index != -1 else out_index
+        if index != -1:
+            self.setCurrentIndex(index)
 
     def label(self, suffix: str) -> str:
         return os.path.basename(self.parent.project.filename(suffix, run=(self.parent.project.run_directory)))
