@@ -16,27 +16,52 @@ def _atoms(z_oh, shift=0.0):
             '</cml:atomArray>')
 
 
-def _xml(bond_lengths):
-    r"""A cut-down Molpro output: a starting SCF, then an OPTG whose nested steps visit bond_lengths.
-    Each step is given a different rigid shift, as Molpro re-centres the molecule."""
+def _optimisation_xml(bond_lengths, step_first=False, correlated=False, finished=True):
+    r"""A cut-down Molpro output: a starting SCF, then an OPTG visiting bond_lengths, with a gradient
+    norm of 10, 20, ... at each geometry, and the last one (the converged geometry) not having had its
+    gradient evaluated. Each step is given a different rigid shift, as Molpro re-centres the molecule.
+    The energy being optimised is -1.0, -1.1, ...
+
+    Molpro lays an optimisation out in two ways: it either begins with the <opt> of the geometry it
+    started from, and the SCF of each step follows its predecessor's <opt> (step_first=False); or it
+    begins with a step at that geometry, which is followed by its <opt> (step_first=True).
+
+    With correlated=True each step is a Hartree-Fock jobstep, which carries the geometry and has
+    a different energy (-0.5, -0.6, ...), followed by a correlated jobstep with the energy being
+    optimised but no geometry, as when a procedure is optimised. A finished optimisation ends with a
+    molecule having the energy of the converged geometry."""
+    def step(i):
+        energy = -1.0 - 0.1 * i
+        molecule = f'<cml:molecule>{_atoms(bond_lengths[i], shift=10.0 * i)}</cml:molecule>'
+        if correlated:
+            return (f'<jobstep command="DF-RHF-SCF">{molecule}<property name="Energy" method="RHF" '
+                    f'value="{-0.5 - 0.1 * i}"/></jobstep><jobstep command="DF-MP2"><property name="total energy" '
+                    f'method="DF-MP2" value="{energy}"/></jobstep>')
+        return f'<jobstep command="HF-SCF">{molecule}<property name="Energy" value="{energy}"/></jobstep>'
+
+    def opt(i):
+        return f'<gradient/><opt energy="{-1.0 - 0.1 * i}" gradient="{10.0 * (i + 1)}" convergence="{i + 1}"/>'
+
+    n = len(bond_lengths)
     start = f'<jobstep command="HF-SCF"><cml:molecule>{_atoms(bond_lengths[0])}</cml:molecule></jobstep>'
-    steps = ''.join(
-        f'<jobstep command="HF-SCF"><cml:molecule>{_atoms(r, shift=10.0 * i)}</cml:molecule>'
-        f'<property name="Energy" value="{-1.0 - 0.1 * i}"/></jobstep>'
-        for i, r in enumerate(bond_lengths[1:], start=1))
+    if step_first:
+        body = ''.join(step(i) + (opt(i) if i < n - 1 else '') for i in range(n))
+    else:
+        body = opt(0) + ''.join(step(i) + (opt(i) if i < n - 1 else '') for i in range(1, n))
+    if finished:
+        body += f'<molecule method="DF-MP2" energy="{-1.0 - 0.1 * (n - 1)}"/>'
     return lxml.etree.fromstring(
-        f'<molpro {NS}><job>{start}<jobstep command="OPTG">'
-        f'<opt energy="-1.0" gradient="0.5" convergence="0.4"/>{steps}</jobstep></job></molpro>')
+        f'<molpro {NS}><job>{start}<jobstep command="OPTG">{body}</jobstep></job></molpro>')
 
 
 def test_trajectory_steps_and_energies():
-    frames = optimization_trajectory(_xml([2.0, 1.8, 1.5, 1.2]))
+    frames = optimization_trajectory(_optimisation_xml([2.0, 1.8, 1.5, 1.2]))
     assert len(frames) == 4
     assert [f['energy'] for f in frames] == pytest.approx([-1.0, -1.1, -1.2, -1.3])
 
 
 def test_trajectory_frames_superposed_on_final():
-    frames = optimization_trajectory(_xml([2.0, 1.8, 1.5, 1.2]))
+    frames = optimization_trajectory(_optimisation_xml([2.0, 1.8, 1.5, 1.2]))
     for frame in frames:
         # whatever shift Molpro applied, every frame is centred on the same point
         centroid = [sum(a['xyz'][k] for a in frame['atoms']) / 2 for k in range(3)]
@@ -47,7 +72,7 @@ def test_trajectory_frames_superposed_on_final():
 
 
 def test_trajectory_repeated_final_geometry_dropped():
-    frames = optimization_trajectory(_xml([2.0, 1.5, 1.2, 1.2]))
+    frames = optimization_trajectory(_optimisation_xml([2.0, 1.5, 1.2, 1.2]))
     assert len(frames) == 3
 
 
@@ -134,32 +159,10 @@ def test_intermediate_optimisation_nodes():
     assert not is_intermediate_optimisation_node(nodes['result'])
 
 
-def _optimisation_xml(bond_lengths, step_first):
-    r"""An optimisation visiting bond_lengths, with a gradient norm of 10, 20, ... at each geometry, and
-    the last one (the converged geometry) not having had its gradient evaluated. Molpro lays this out in
-    two ways: the optimisation either begins with the <opt> of the geometry it started from, and the SCF
-    of each step follows its predecessor's <opt> (step_first=False); or it begins with a step at that
-    geometry, which is followed by its <opt> (step_first=True)."""
-    def step(i):
-        return (f'<jobstep command="HF-SCF"><cml:molecule>{_atoms(bond_lengths[i], shift=10.0 * i)}</cml:molecule>'
-                f'<property name="Energy" value="{-1.0 - 0.1 * i}"/></jobstep>')
-
-    def opt(i):
-        return f'<gradient/><opt energy="{-1.0 - 0.1 * i}" gradient="{10.0 * (i + 1)}" convergence="{i + 1}"/>'
-
-    n = len(bond_lengths)
-    start = f'<jobstep command="HF-SCF"><cml:molecule>{_atoms(bond_lengths[0])}</cml:molecule></jobstep>'
-    if step_first:
-        body = ''.join(step(i) + (opt(i) if i < n - 1 else '') for i in range(n))
-    else:
-        body = opt(0) + ''.join(step(i) + (opt(i) if i < n - 1 else '') for i in range(1, n))
-    return lxml.etree.fromstring(
-        f'<molpro {NS}><job>{start}<jobstep command="OPTG">{body}</jobstep></job></molpro>')
-
-
+@pytest.mark.parametrize('correlated', [False, True])
 @pytest.mark.parametrize('step_first', [False, True])
-def test_trajectory_pairs_each_geometry_with_its_own_gradient(step_first):
-    frames = optimization_trajectory(_optimisation_xml([2.0, 1.8, 1.5, 1.2, 1.1], step_first))
+def test_trajectory_pairs_each_geometry_with_its_own_gradient(step_first, correlated):
+    frames = optimization_trajectory(_optimisation_xml([2.0, 1.8, 1.5, 1.2, 1.1], step_first, correlated))
     assert len(frames) == 5  # the starting geometry is not counted twice
     assert [f['energy'] for f in frames] == pytest.approx([-1.0, -1.1, -1.2, -1.3, -1.4])
     # only the converged geometry has no gradient
@@ -167,3 +170,19 @@ def test_trajectory_pairs_each_geometry_with_its_own_gradient(step_first):
     assert [f['convergence'] for f in frames] == [1.0, 2.0, 3.0, 4.0, None]
     bond = [math.dist(f['atoms'][0]['xyz'], f['atoms'][1]['xyz']) / ANGSTROM_TO_BOHR for f in frames]
     assert bond == pytest.approx([2.0, 1.8, 1.5, 1.2, 1.1])
+
+
+@pytest.mark.parametrize('step_first', [False, True])
+def test_trajectory_energy_is_of_the_optimised_method(step_first):
+    r"""When a correlated method is optimised, each step has a Hartree-Fock reference jobstep with the
+    geometry; the energies shown must be those of the method being optimised, not the reference ones."""
+    frames = optimization_trajectory(_optimisation_xml([2.0, 1.8, 1.5, 1.2], step_first, correlated=True))
+    assert [f['energy'] for f in frames] == pytest.approx([-1.0, -1.1, -1.2, -1.3])
+
+
+def test_trajectory_energy_of_unfinished_optimisation():
+    # while a step is still being computed there is as yet no <opt> for it, and nothing says what its
+    # energy is at the level being optimised, so it has none rather than the reference energy
+    frames = optimization_trajectory(_optimisation_xml([2.0, 1.8, 1.5, 1.2], correlated=True, finished=False))
+    assert [f['energy'] for f in frames[:-1]] == pytest.approx([-1.0, -1.1, -1.2])
+    assert frames[-1]['energy'] is None
