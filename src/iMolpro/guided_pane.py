@@ -458,26 +458,6 @@ class GuidedPane(QWidget):
             self.parent.input_specification['print'] = result
             self.refresh_input_from_specification()
 
-    def _set_job_step(self, job_step, index: int):
-        """Replace job step number `index`. pymolpro's InputSpecification.set_job_step cannot be used
-        for the job-type steps (e.g. OPTG): it treats job_type_commands as a list, whereas it is a dict
-        keyed by job type, and it ignores the offset due to the preceding method steps."""
-        spec = self.parent.input_specification
-        method = spec['method'] if 'method' in spec else spec.with_defaults['method']
-        if isinstance(method, str):
-            method = [method]
-        if index < len(method):
-            spec['method'] = list(method)
-            spec['method'][index] = job_step.dump(braces=False)
-            return
-        job_type = spec.with_defaults['job_type']
-        commands = spec.with_defaults['job_type_commands'][job_type]
-        commands = list(commands)
-        commands[index - len(method)] = job_step.dump(braces=False)
-        if 'job_type_commands' not in spec or not isinstance(spec['job_type_commands'], dict):
-            spec['job_type_commands'] = {}
-        spec['job_type_commands'][job_type] = commands
-
     def step_options_edit(self, step: int):
         if step < 0: return
         step_ = self.parent.input_specification.job_steps[step]
@@ -494,7 +474,7 @@ class GuidedPane(QWidget):
         result = box.exec()
         if result is not None:
             step_.options = [k + '=' + v if v else k for k, v in result.items()]
-            self._set_job_step(step_, step)
+            self.parent.input_specification.set_job_step(step_, step)
             self.refresh_input_from_specification()
         self.step_options_combo.setCurrentIndex(0)
 
