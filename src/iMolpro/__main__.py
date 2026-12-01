@@ -28,7 +28,9 @@ try:
     if molpro_bin.is_dir():
         s = str(molpro_bin)
         if s not in os.environ.get('PATH', '').split(os.pathsep):
-            os.environ['PATH'] = s + os.pathsep + os.environ.get('PATH', '')
+            # Append, so that a full Molpro installed elsewhere on PATH
+            # (eg /usr/local/bin) takes precedence over the embedded teaching version
+            os.environ['PATH'] = os.environ.get('PATH', '') + os.pathsep + s
 except Exception as _e:
     # Too early for a QMessageBox (no QApplication yet) -- this mirrors the
     # equivalent fallback that used to live in main(), just downgraded to a
