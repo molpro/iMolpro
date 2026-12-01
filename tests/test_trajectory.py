@@ -103,7 +103,7 @@ def test_optimisation_graph_selection(qtbot):
     from PySide6.QtCore import QPointF, Qt, QEvent
     from PySide6.QtGui import QMouseEvent, QPointingDevice
     from iMolpro.optimisation_graph import OptimisationGraph
-    graph = OptimisationGraph([-1.0, -1.5, -1.7, -1.7], [1.0, 0.1, 0.01, None])
+    graph = OptimisationGraph([-1.0, -1.5, -1.7, -1.7], [1.0, 0.1, 0.01, None], [2.0, 0.3, None, 1e-3])
     qtbot.addWidget(graph)
     graph.resize(400, 200)
     selected = []

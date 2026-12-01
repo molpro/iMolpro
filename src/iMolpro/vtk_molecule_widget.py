@@ -1060,7 +1060,8 @@ class ControlPanel(QWidget):
 
     def set_trajectory(self, frames: list):
         r"""Show a (longer) trajectory in the optimisation controls."""
-        self.traj_graph.set_data([f.get('energy') for f in frames], [f.get('gradient') for f in frames])
+        self.traj_graph.set_data([f.get('energy') for f in frames], [f.get('gradient') for f in frames],
+                                 [f.get('convergence') for f in frames])
         self.traj_step_slider.blockSignals(True)
         self.traj_step_slider.setMaximum(len(frames) - 1)
         self.traj_step_slider.blockSignals(False)
@@ -1158,7 +1159,8 @@ class ControlPanel(QWidget):
             self.traj_play_checkbox.toggled.connect(self.parent.set_trajectory_play)
             self.control_layout.add('Animate', self.traj_play_checkbox)
             self.traj_graph = OptimisationGraph([f.get('energy') for f in metadata['trajectory']],
-                                                [f.get('gradient') for f in metadata['trajectory']])
+                                                [f.get('gradient') for f in metadata['trajectory']],
+                                                [f.get('convergence') for f in metadata['trajectory']])
             self.traj_graph.set_step(self.parent.trajectory_step)
             self.traj_graph.stepSelected.connect(self.parent.set_trajectory_step)
             self.control_layout.addWidget(self.traj_graph, self.control_layout.row, 0, 1, 2)
