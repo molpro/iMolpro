@@ -16,31 +16,36 @@ except ImportError:
 
 ENERGY_COLOUR = QColor(40, 110, 220)
 GRADIENT_COLOUR = QColor(230, 120, 20)
+CONVERGENCE_COLOUR = QColor(40, 160, 90)
 GRADIENT_COLOUR_FAINT = QColor(230, 120, 20, 70)
 
 
 class OptimisationGraph(QWidget):
-    r"""Energy relative to the lowest one (linear, left axis) and gradient norm (logarithmic, right
-    axis) against step of a geometry optimisation. The tick labels are drawn inside the plot, so
-    that the widget needs hardly any space around it. Clicking or dragging selects the nearest step, announced through
-    `stepSelected`; `set_step` moves the highlighted step without emitting it."""
+    r"""Energy relative to the lowest one, gradient norm and convergence measure, all logarithmic on a
+    single axis, against step of a geometry optimisation. Values that are not positive (such as the
+    energy of the lowest point) can't be shown on a log axis, and are left out. The tick labels are
+    drawn inside the plot, so that the widget needs hardly any space around it. Clicking or dragging
+    selects the nearest step, announced through `stepSelected`; `set_step` moves the highlighted step
+    without emitting it."""
 
     stepSelected = pyqtSignal(int)
 
-    def __init__(self, energies: list, gradients: list, parent=None):
+    def __init__(self, energies: list, gradients: list, convergences: list = None, parent=None):
         super().__init__(parent)
         self.energies = list(energies)
         self.gradients = list(gradients)
+        self.convergences = list(convergences) if convergences is not None else [None] * len(self.energies)
         self.step = len(self.energies) - 1
         self.setMinimumSize(160, 140)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setToolTip('Click or drag to select a step')
         self.setCursor(Qt.PointingHandCursor)
 
-    def set_data(self, energies: list, gradients: list):
+    def set_data(self, energies: list, gradients: list, convergences: list = None):
         r"""Replace the data, eg when a running optimisation has taken more steps."""
         self.energies = list(energies)
         self.gradients = list(gradients)
+        self.convergences = list(convergences) if convergences is not None else [None] * len(self.energies)
         self.step = min(self.step, len(self.energies) - 1)
         self.update()
 
@@ -64,32 +69,23 @@ class OptimisationGraph(QWidget):
         return rect.left() + (rect.width() * i / (n - 1) if n > 1 else rect.width() / 2)
 
     @staticmethod
-    def _scaled(values, transform):
-        r"""(transformed values or None, lowest, highest) of the usable entries of `values`."""
-        usable = [transform(v) for v in values if v is not None and not math.isnan(v)]
-        if not usable:
-            return [None] * len(values), None, None
-        low, high = min(usable), max(usable)
-        if high - low < 1e-12:
-            low, high = low - 0.5, high + 0.5
-        return [None if v is None or math.isnan(v) else transform(v) for v in values], low, high
+    def _log(values):
+        r"""log10 of the positive entries of `values`, None for the others."""
+        return [math.log10(v) if v is not None and not math.isnan(v) and v > 0 else None for v in values]
 
     def _series(self):
-        # energies relative to the lowest, so that the axis starts at zero
+        r"""((energy, gradient, convergence) log10 series, lowest and highest decade of the shared axis)"""
         usable = [v for v in self.energies if v is not None and not math.isnan(v)]
         lowest = min(usable) if usable else 0.0
-        energies, e_low, e_high = self._scaled(
-            [None if v is None else v - lowest for v in self.energies], lambda v: v)
-        if e_low is not None:
-            e_low, e_high = 0.0, max(max(v for v in energies if v is not None), 1e-12)
-        # log10 of the gradient; entries that are not positive can't be shown on a log axis
-        gradients, g_low, g_high = self._scaled([v if v is not None and v > 0 else None for v in self.gradients],
-                                                math.log10)
-        if g_low is not None:
-            g_low, g_high = math.floor(g_low), math.ceil(g_high)
-            if g_high == g_low:
-                g_high += 1
-        return (energies, e_low, e_high), (gradients, g_low, g_high)
+        series = [self._log([None if v is None else v - lowest for v in self.energies]),
+                  self._log(self.gradients), self._log(self.convergences)]
+        every = [v for one in series for v in one if v is not None]
+        if not every:
+            return series, None, None
+        low, high = math.floor(min(every)), math.ceil(max(every))
+        if high == low:
+            high += 1
+        return series, low, high
 
     # -- painting -------------------------------------------------------------------------
     def paintEvent(self, event):
@@ -101,7 +97,7 @@ class OptimisationGraph(QWidget):
         faint = QColor(text_colour)
         faint.setAlpha(50)
         rect = self._plot_rect()
-        (energies, e_low, e_high), (gradients, g_low, g_high) = self._series()
+        (energies, gradients, convergences), g_low, g_high = self._series()
         n = len(self.energies)
 
         font = painter.font()
@@ -131,11 +127,11 @@ class OptimisationGraph(QWidget):
                 radius = 4.5 if i == self.step else 2.5
                 painter.drawEllipse(QPointF(px, py), radius, radius)
 
-        draw_series(energies, e_low, e_high, ENERGY_COLOUR)
+        draw_series(energies, g_low, g_high, ENERGY_COLOUR)
+        draw_series(convergences, g_low, g_high, CONVERGENCE_COLOUR)
         draw_series(gradients, g_low, g_high, GRADIENT_COLOUR)
 
-        # Gradient tick labels sit inside the plot against its right edge, just above their ticks (the
-        # energy axis is described by the title, as its curve starts where its labels would go).
+        # Tick labels sit inside the plot against its right edge, just above their ticks.
         if g_low is not None:
             stride = max(1, math.ceil(int(g_high - g_low) / 4))
             for exponent in range(int(g_low), int(g_high) + 1, stride):
@@ -154,12 +150,14 @@ class OptimisationGraph(QWidget):
                          int(Qt.AlignLeft | Qt.AlignVCenter), '0')
         painter.drawText(QRectF(rect.right() - 30, rect.bottom() + 3, 30, 16),
                          int(Qt.AlignRight | Qt.AlignVCenter), str(n - 1))
-        painter.setPen(QPen(ENERGY_COLOUR))
-        painter.drawText(QRectF(2, 0, self.width() / 2, 14), int(Qt.AlignLeft | Qt.AlignVCenter),
-                         '\u0394E / Eh' if e_low is None else f'\u0394E / Eh (0\u2013{e_high:.3g})')
-        painter.setPen(QPen(GRADIENT_COLOUR))
-        painter.drawText(QRectF(self.width() / 2, 0, self.width() / 2 - 2, 14), int(Qt.AlignRight | Qt.AlignVCenter),
-                         'Gradient norm')
+        # legend, each name in its curve's colour
+        x = 2
+        for name, colour in (('\u0394E', ENERGY_COLOUR), ('Gradient', GRADIENT_COLOUR),
+                             ('Convergence', CONVERGENCE_COLOUR)):
+            width = painter.fontMetrics().horizontalAdvance(name) + 8
+            painter.setPen(QPen(colour))
+            painter.drawText(QRectF(x, 0, width, 14), int(Qt.AlignLeft | Qt.AlignVCenter), name)
+            x += width
         painter.end()
 
     # -- interaction ----------------------------------------------------------------------

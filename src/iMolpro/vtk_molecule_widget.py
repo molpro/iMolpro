@@ -1060,7 +1060,8 @@ class ControlPanel(QWidget):
 
     def set_trajectory(self, frames: list):
         r"""Show a (longer) trajectory in the optimisation controls."""
-        self.traj_graph.set_data([f.get('energy') for f in frames], [f.get('gradient') for f in frames])
+        self.traj_graph.set_data([f.get('energy') for f in frames], [f.get('gradient') for f in frames],
+                                 [f.get('convergence') for f in frames])
         self.traj_step_slider.blockSignals(True)
         self.traj_step_slider.setMaximum(len(frames) - 1)
         self.traj_step_slider.blockSignals(False)
@@ -1080,8 +1081,12 @@ class ControlPanel(QWidget):
             widget.blockSignals(False)
         self.traj_graph.set_step(step)
         self.traj_step_label.setText(f'{step}/{len(frames) - 1}')
-        self.traj_energy_label.setText('\u2014' if frame.get('energy') is None else f'{frame["energy"]:.8f}')
-        self.traj_gradient_label.setText('\u2014' if frame.get('gradient') is None else f'{frame["gradient"]:.2e}')
+        # While a job runs, the newest frame has not been differentiated yet, so show the last values computed
+        for label, key, fmt in ((self.traj_energy_label, 'energy', '{:.8f}'),
+                                (self.traj_gradient_label, 'gradient', '{:.2e}'),
+                                (self.traj_convergence_label, 'convergence', '{:.2e}')):
+            value = next((f[key] for f in reversed(frames[:step + 1]) if f.get(key) is not None), None)
+            label.setText('\u2014' if value is None else fmt.format(value))
         if hasattr(self, 'vibration_widgets'):
             enabled = not parent.trajectory_playing and step == len(frames) - 1
             for widget in self.vibration_widgets:
@@ -1148,11 +1153,14 @@ class ControlPanel(QWidget):
             self.control_layout.add('Energy', self.traj_energy_label)
             self.traj_gradient_label = QLabel()
             self.control_layout.add('Gradient', self.traj_gradient_label)
+            self.traj_convergence_label = QLabel()
+            self.control_layout.add('Convergence', self.traj_convergence_label)
             self.traj_play_checkbox = QCheckBox()
             self.traj_play_checkbox.toggled.connect(self.parent.set_trajectory_play)
             self.control_layout.add('Animate', self.traj_play_checkbox)
             self.traj_graph = OptimisationGraph([f.get('energy') for f in metadata['trajectory']],
-                                                [f.get('gradient') for f in metadata['trajectory']])
+                                                [f.get('gradient') for f in metadata['trajectory']],
+                                                [f.get('convergence') for f in metadata['trajectory']])
             self.traj_graph.set_step(self.parent.trajectory_step)
             self.traj_graph.stepSelected.connect(self.parent.set_trajectory_step)
             self.control_layout.addWidget(self.traj_graph, self.control_layout.row, 0, 1, 2)
