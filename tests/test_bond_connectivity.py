@@ -2,7 +2,8 @@ import numpy as np
 
 from ase.data import covalent_radii
 
-from iMolpro.vtk_molecule_widget import ANGSTROM_TO_BOHR, BondActorCollection, GeometryActorCollection, bonded_pairs
+from iMolpro.vtk_molecule_widget import (ANGSTROM_TO_BOHR, BondActorCollection, GeometryActorCollection, bonded_pairs,
+                                         HYDROGEN_PAIR_BOND_LIMIT)
 
 
 def _atoms(*items):
@@ -15,8 +16,10 @@ def _reference_pairs(atoms):
     for i, iatom in enumerate(atoms):
         for j, jatom in enumerate(atoms[:i]):
             distance = np.linalg.norm(np.array(iatom['xyz']) - np.array(jatom['xyz']))
-            if 0.9 * distance / ANGSTROM_TO_BOHR < covalent_radii[iatom['atomic_number']] + covalent_radii[
-                jatom['atomic_number']]:
+            limit = (covalent_radii[iatom['atomic_number']] + covalent_radii[jatom['atomic_number']]) / 0.9
+            if iatom['atomic_number'] == jatom['atomic_number'] == 1:
+                limit = max(limit, HYDROGEN_PAIR_BOND_LIMIT)
+            if distance / ANGSTROM_TO_BOHR < limit:
                 pairs.append((i, j))
     return pairs
 
@@ -78,3 +81,10 @@ def test_update_geometry_adds_new_bond_actors_to_model_and_scene_only_when_recon
     assert added_to_model == [] and added_to_scene == []
     MoleculeWidget.update_geometry(widget, close, reconnect=True)
     assert len(added_to_model) == 1 and added_to_scene == added_to_model
+
+
+def test_equilibrium_h2_is_bonded_but_hydrogens_in_water_are_not():
+    assert bonded_pairs(_atoms((1, (0, 0, 0)), (1, (0.74, 0, 0)))) == [(1, 0)]
+    assert bonded_pairs(_atoms((1, (0, 0, 0)), (1, (1.1, 0, 0)))) == []
+    water = _atoms((8, (0, 0, 0)), (1, (0.757, 0.586, 0)), (1, (-0.757, 0.586, 0)))  # H...H is 1.51 A
+    assert sorted(bonded_pairs(water)) == [(1, 0), (2, 0)]

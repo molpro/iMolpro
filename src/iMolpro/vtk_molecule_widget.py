@@ -1720,15 +1720,24 @@ def atoms_to_polydata(atoms: list[dict], atomic_number=None) -> vtkPolyData:
     return polydata
 
 
+#: Largest H-H distance, in Angstrom, that is still drawn as a bond (H2 is 0.74; H...H within CH2, NH3, H2O is over 1.4).
+HYDROGEN_PAIR_BOND_LIMIT = 1.0
+
+
 def bonded_pairs(atoms: list[dict]) -> list[tuple[int, int]]:
     r"""The pairs (i, j), i > j, of atoms that are close enough to be drawn as bonded: closer than
-    1/0.9 times the sum of their covalent radii."""
+    1/0.9 times the sum of their covalent radii. The covalent radius of hydrogen is too small for that to
+    include H2 at its equilibrium bond length, so a pair of hydrogens is bonded when closer than
+    `HYDROGEN_PAIR_BOND_LIMIT` (Angstrom) if that is more generous."""
     if len(atoms) < 2:
         return []
     xyz = np.array([atom['xyz'] for atom in atoms], dtype=float)
     radii = np.array([covalent_radii[atom['atomic_number']] for atom in atoms], dtype=float)
     distance = np.linalg.norm(xyz[:, None, :] - xyz[None, :, :], axis=-1)
-    bonded = 0.9 * distance / ANGSTROM_TO_BOHR < radii[:, None] + radii[None, :]
+    limit = (radii[:, None] + radii[None, :]) / 0.9
+    hydrogen = np.array([atom['atomic_number'] == 1 for atom in atoms])
+    limit = np.where(hydrogen[:, None] & hydrogen[None, :], np.maximum(limit, HYDROGEN_PAIR_BOND_LIMIT), limit)
+    bonded = distance / ANGSTROM_TO_BOHR < limit
     i, j = np.nonzero(np.tril(bonded, -1))
     return [(int(a), int(b)) for a, b in zip(i, j)]
 
