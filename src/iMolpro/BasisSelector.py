@@ -58,10 +58,12 @@ class BasisSelector(QWidget):
         self.layout().addWidget(QLabel('Default'), 0, 0)
         default_selector = QComboBox(self)
         default_selector.clear()
-        default_selector.addItems([self.null_prompt] + self.possible_basis_sets)
         select_ = self.current_spec.get('default', self.null_prompt)
-        if select_ not in self.possible_basis_sets:
-            select_ = self.null_prompt
+        # Keep the current basis visible even if the filters (quality, core correlation) exclude it
+        default_choices = list(self.possible_basis_sets)
+        if select_ != self.null_prompt and select_ not in default_choices:
+            default_choices.append(select_)
+        default_selector.addItems([self.null_prompt] + default_choices)
         default_selector.setCurrentText(select_)
         default_selector.currentTextChanged.connect(partial(self.changed_code, default_selector, 'default'))
         self.layout().addWidget(default_selector, 0, 1)
@@ -81,6 +83,8 @@ class BasisSelector(QWidget):
             possible_basis_sets = [set for set in self.possible_basis_sets if
                                    not self.mixed_core_correlation or (core_correlation_wanted and ('CV' in set)) or (
                                            core_correlation_not_wanted and ('CV' not in set))]
+            if v and v != self.null_prompt and v not in possible_basis_sets:
+                possible_basis_sets.append(v)  # keep the current basis visible
             code_selector.addItems([self.null_prompt] + possible_basis_sets + [self.delete_elementRange])
             select_ = v if v in possible_basis_sets else self.null_prompt
             code_selector.setCurrentText(select_)
