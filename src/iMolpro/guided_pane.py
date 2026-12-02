@@ -269,8 +269,13 @@ class GuidedPane(QWidget):
         }, title='Wavefunction parameters'))
 
         self.guided_orbitals_input = OrbitalInput(self)
+        self.checkbox_virtual_orbitals = QCheckBox()
+        self.checkbox_virtual_orbitals.setToolTip(
+            'Write the virtual orbitals to the xml output, so that they can be viewed')
+        self.checkbox_virtual_orbitals.clicked.connect(self.virtual_orbitals_action)
         self.guided_layout.addWidget(RowOfTitledWidgets({
             'Local orbitals': self.guided_orbitals_input,
+            'Virtual orbitals': self.checkbox_virtual_orbitals,
             'Expectation values': self.combo_properties,
         }, title='Properties'))
         misc_layout = QHBoxLayout()
@@ -366,6 +371,29 @@ class GuidedPane(QWidget):
         self.basis_and_hamiltonian_chooser.refresh()
 
         self.guided_orbitals_input.refresh()
+        self.checkbox_virtual_orbitals.setChecked(
+            any(self._is_virtual_orbitals_command(c) for c in self._epilogue_list()))
+
+    VIRTUAL_ORBITALS_COMMAND = 'put,xml,,noskipvirt'
+
+    @staticmethod
+    def _is_virtual_orbitals_command(line):
+        return re.sub(r'\s+', '', str(line)).lower().rstrip(';') == GuidedPane.VIRTUAL_ORBITALS_COMMAND
+
+    def _epilogue_list(self):
+        epilogue = self.input_specification.get('epilogue', [])
+        return [epilogue] if isinstance(epilogue, str) else list(epilogue)
+
+    def virtual_orbitals_action(self, checked):
+        r"""Add or remove the command, at the end of the job, that makes the virtual orbitals available"""
+        epilogue = [c for c in self._epilogue_list() if not self._is_virtual_orbitals_command(c)]
+        if checked:
+            epilogue.append(self.VIRTUAL_ORBITALS_COMMAND)
+        if epilogue:
+            self.input_specification['epilogue'] = epilogue
+        else:
+            self.input_specification.pop('epilogue', None)
+        self.refresh_input_from_specification()
 
     # def orbitals_input_action(self, parameter):
     #     if not 'postscripts' in self.input_specification: self.input_specification['postscripts'] = []
