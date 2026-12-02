@@ -64,8 +64,14 @@ class BasisAndHamiltonianChooser(QWidget):
 
         self.basis_selector = BasisSelector(self.changed_default_basis, self.null_prompt)
 
+        self.conflict_label = QLabel(self)
+        self.conflict_label.setWordWrap(True)
+        self.conflict_label.setStyleSheet('color: #b00020;')
+        self.conflict_label.hide()
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.conflict_label)
         layout.addWidget(RowOfTitledWidgets({
             'Hamiltonian': self.combo_hamiltonian,
             'Quality': self.guided_combo_basis_quality,
@@ -102,11 +108,22 @@ class BasisAndHamiltonianChooser(QWidget):
             self.basis_selector.reload(self.input_specification['basis'], possible_basis_sets,
                                        core_correlation == 'mixed')
             self.basis_selector.show()
+            self.show_basis_hamiltonian_conflicts()
 
             self.guided_combo_basis_quality.setCurrentText(self.basis_qualities[self.desired_basis_quality])
             self.combo_hamiltonian.setCurrentText(
                 molpro_input.hamiltonians()[self.input_specification['hamiltonian']]['text'])
             break
+
+    def show_basis_hamiltonian_conflicts(self):
+        # basis_hamiltonian_conflicts needs a recent pymolpro; without it, no warning is given
+        conflicts = getattr(self.input_specification, 'basis_hamiltonian_conflicts', [])
+        hamiltonian = molpro_input.hamiltonians().get(self.input_specification.get('hamiltonian'), {}).get('text', '')
+        if conflicts:
+            self.conflict_label.setText(
+                'The ' + hamiltonian + ' hamiltonian needs a matching basis set for every atom, but: ' +
+                ', '.join(f'{"default" if k == "default" else k} uses {v}' for k, v in conflicts))
+        self.conflict_label.setVisible(bool(conflicts))
 
     def changed_hamiltonian(self, text):
         new_hamiltonian_ = list(molpro_input.hamiltonians().keys())[
