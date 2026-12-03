@@ -192,7 +192,7 @@ class GuidedPane(QWidget):
         self.setLayout(self.guided_layout)
 
         self.guided_combo_orientation = QComboBox(self)
-        self.guided_combo_orientation.addItems(molpro_input.orientation_options().keys())
+        self.guided_combo_orientation.addItems([''] + list(molpro_input.orientation_options().keys()))
         self.guided_combo_orientation.currentTextChanged.connect(
             lambda text: self.input_specification_change('orientation', text))
 
@@ -297,7 +297,8 @@ class GuidedPane(QWidget):
         return self.parent.input_specification
 
     def refresh(self):
-        self.guided_combo_orientation.setCurrentText(self.input_specification.with_defaults['orientation'])
+        self.guided_combo_orientation.setCurrentText(
+            self.input_specification['orientation'] if 'orientation' in self.input_specification else '')
         self.guided_combo_wave_fct_symm.setCurrentText(self.input_specification.with_defaults['symmetry'])
         if 'charge' in self.input_specification:
             self.charge_line.setText(self.input_specification['charge'])
@@ -409,6 +410,12 @@ class GuidedPane(QWidget):
     #     return 'put,molden,' + os.path.basename(os.path.splitext(self.project.filename(run=-1))[0]) + '.molden'
 
     def input_specification_change(self, key, value):
+        if key == 'orientation' and value == '':
+            if 'orientation' in self.input_specification:
+                self.input_specification.pop('orientation')
+                self.refresh_input_from_specification()
+                self.refresh()
+            return
         if value is None or (
                 key in self.input_specification and str(self.input_specification[key]).lower() == str(value).lower()):
             return
