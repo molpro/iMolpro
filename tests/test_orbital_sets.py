@@ -67,3 +67,11 @@ def test_virtual_orbital_evaluates(tmp_path):
                    if orbital.occupation == 0.0)
     values = evaluable_at_any_occupation(virtual).evaluate(np.array([[0.0, 0.0, 0.5]]), values=True)
     assert values.shape == (1,) and np.isfinite(values).all()
+
+
+def test_local_occupied_orbitals_dropped_despite_localisation_method_label():
+    occupied = [_orbital('1.1', -2.3), _orbital('2.1', -0.7)]
+    full = occupied + [_orbital('3.1', 0.2, 0.0)]
+    jobstep = _set(list(occupied), 'LOCAL(IBO)', method='IBBA', stateID=None)
+    put = _set(list(full), 'LOCAL(IBO)', method='RHF', stateID=None)
+    assert drop_contained_orbital_sets([jobstep, put]) == [put]

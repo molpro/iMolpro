@@ -74,7 +74,11 @@ def _orbital_set_identity(orbitals, metadata):
         geometry = tuple(tuple(round(x, 5) for x in atom['xyz']) for atom in orbitals[0].atoms)
     except Exception:
         geometry = None
-    return metadata.get('method'), metadata.get('type'), metadata.get('stateID'), geometry
+    orbital_type = metadata.get('type')
+    # A localisation step labels its own (occupied only) orbitals with its own method, eg. IBBA, but a later
+    # put,xml labels the same orbitals, with the virtual ones, with the method of the underlying wavefunction
+    method = None if str(orbital_type).upper().startswith('LOCAL') else metadata.get('method')
+    return method, orbital_type, metadata.get('stateID'), geometry
 
 
 def _orbital_signatures(orbitals) -> frozenset:
