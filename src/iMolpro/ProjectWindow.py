@@ -824,6 +824,7 @@ class ProjectWindow(QMainWindow):
                         f.write(str(len(direct)) + '\n\n')
                         for element, coordinates in direct:
                             f.write(element + ''.join(' ' + c for c in coordinates) + '\n')
+                    self._write_initial_point_group(xyz_file, None)
                     logger.info('Molpro could not report the input geometry; '
                                 'showing the geometry read directly from ' + str(geom))
                     return xyz_file
@@ -866,7 +867,39 @@ class ProjectWindow(QMainWindow):
                         f.write(atom['elementType'])
                         for c in atom['xyz']: f.write(' ' + str(c * .529177210903))
                         f.write('\n')
+                try:
+                    point_group = project.point_group()
+                except Exception:
+                    logger.debug('Could not obtain the point group of the input geometry', exc_info=True)
+                    point_group = None
+                self._write_initial_point_group(xyz_file, point_group)
         return xyz_file
+
+    @staticmethod
+    def _point_group_file(xyz_file) -> str:
+        return str(pathlib.Path(xyz_file).with_suffix('.pointgroup'))
+
+    def _write_initial_point_group(self, xyz_file, point_group):
+        """Record the point group that Molpro found for the initial geometry, next to the xyz file. If it is not
+        known, any previous record is removed."""
+        try:
+            if point_group:
+                with open(self._point_group_file(xyz_file), 'w') as f:
+                    f.write(point_group)
+            elif os.path.exists(self._point_group_file(xyz_file)):
+                os.remove(self._point_group_file(xyz_file))
+        except OSError:
+            logger.debug('Could not record the point group', exc_info=True)
+
+    def initial_point_group(self):
+        """The point group that Molpro found for the initial geometry of the input, eg C2v, as of the last time the
+        initial-geometry preview was generated, or None if that is not known."""
+        stale, xyz_file, geom = self._initial_xyz_staleness()
+        try:
+            with open(self._point_group_file(xyz_file), 'r') as f:
+                return f.read().strip() or None
+        except OSError:
+            return None
 
     def closeEvent(self, a0, QCloseEvent=None):
         for scene in self.findChildren(MoleculeScene):

@@ -34,6 +34,7 @@ from .SpinComboBox import SpinComboBox
 from .CheckableComboBox import CheckableComboBox
 from .OptionsDialog import OptionsDialog
 from .ElectronicStatesDialog import ElectronicStatesDialog
+from .OrbitalSpacesDialog import OrbitalSpacesDialog
 from .settings import experimental
 
 import logging
@@ -270,11 +271,20 @@ class GuidedPane(QWidget):
             'Symmetry': self.guided_combo_wave_fct_symm,
         }
         if experimental():
+            self.orbital_spaces_button = QPushButton('Orbital spaces')
+            self.orbital_spaces_button.clicked.connect(self.orbital_spaces_edit)
+            self.orbital_spaces_button.setToolTip('Specify the orbital spaces (experimental)')
+            wavefunction_parameters[''] = self.orbital_spaces_button
             self.electronic_states_button = QPushButton('Electronic states')
             self.electronic_states_button.clicked.connect(self.electronic_states_edit)
             self.electronic_states_button.setToolTip('Specify the electronic states (experimental)')
-            wavefunction_parameters[''] = self.electronic_states_button
-        self.guided_layout.addWidget(RowOfTitledWidgets(wavefunction_parameters, title='Wavefunction parameters'))
+        wavefunction_row = RowOfTitledWidgets(wavefunction_parameters, title='Wavefunction parameters')
+        if experimental():
+            # the Electronic states button goes in the caption row, level with the titles Charge, Spin, Symmetry
+            wavefunction_row.widget_captions[''].hide()
+            wavefunction_row.layout2.addWidget(self.electronic_states_button, 0, len(wavefunction_parameters) - 1,
+                                               alignment=wavefunction_row.alignment)
+        self.guided_layout.addWidget(wavefunction_row)
 
         self.guided_orbitals_input = OrbitalInput(self)
         self.checkbox_virtual_orbitals = QCheckBox()
@@ -335,10 +345,12 @@ class GuidedPane(QWidget):
             else:
                 self.method_row.ensure_not(['Functional'])
                 self.method_row.ensure({'Core Correlation': self.guided_combo_core_correlation, })
+            if 'core' in self.input_specification.get('spaces', {}):
+                self.method_row.ensure_not(['Core Correlation'])  # superseded by the core space
             if hasattr(self, 'electronic_states_button'):
                 self.electronic_states_button.setVisible(
                     re.sub('^df-', '', self.input_specification.method, flags=re.IGNORECASE).lower()
-                    in ('rks', 'uks', 'ccsd'))
+                    in ('rks', 'uks', 'ccsd', 'mcscf'))
         self.guided_combo_job_type.setCurrentText(self.input_specification['job_type'])
         if 'core_correlation' in self.input_specification:
             self.guided_combo_core_correlation.setCurrentText(self.input_specification['core_correlation'])
@@ -480,6 +492,22 @@ class GuidedPane(QWidget):
         new_input = self.input_specification.molpro_input()
         if not molpro_input.equivalent(self.input_pane.toPlainText(), new_input):
             self.input_pane.setPlainText(new_input)
+
+    def orbital_spaces_edit(self, flag):
+        # Experimental
+        point_group = self.parent.initial_point_group()
+        dialog = OrbitalSpacesDialog(self.input_specification.get('spaces'),
+                                     n_symmetries=molpro_input.number_of_symmetries(point_group), parent=self)
+        if dialog.exec():
+            spaces = dialog.spaces()
+            if spaces:
+                self.input_specification['spaces'] = spaces
+                if 'core' in spaces and 'core_correlation' in self.input_specification:
+                    self.input_specification.pop('core_correlation')  # superseded by the core space
+            elif 'spaces' in self.input_specification:
+                self.input_specification.pop('spaces')
+            self.refresh_input_from_specification()
+            self.refresh()
 
     def electronic_states_edit(self, flag):
         # Experimental
