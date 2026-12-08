@@ -7,16 +7,16 @@ from pymolpro import molpro_input
 try:
     from PySide6.QtCore import Signal as pyqtSignal, Qt, QSize
     from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLabel, QGridLayout, QCheckBox, \
-        QToolButton, QPushButton
+        QToolButton, QPushButton, QDialog, QDialogButtonBox
 except ImportError:
     try:
         from PyQt6.QtCore import pyqtSignal, Qt, QSize
         from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLabel, QGridLayout, QCheckBox, \
-            QToolButton, QPushButton
+            QToolButton, QPushButton, QDialog, QDialogButtonBox
     except ImportError:
         from PyQt5.QtCore import pyqtSignal, Qt, QSize
         from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLabel, QGridLayout, QCheckBox, \
-            QToolButton, QPushButton
+            QToolButton, QPushButton, QDialog, QDialogButtonBox
 
 try:
     UpArrow = Qt.ArrowType.UpArrow
@@ -33,6 +33,8 @@ from .BasisSelector import BasisSelector
 from .SpinComboBox import SpinComboBox
 from .CheckableComboBox import CheckableComboBox
 from .OptionsDialog import OptionsDialog
+from .ElectronicStatesDialog import ElectronicStatesDialog
+from .settings import experimental
 
 import logging
 
@@ -262,11 +264,17 @@ class GuidedPane(QWidget):
         self.step_options_combo.currentIndexChanged.connect(
             lambda text: self.step_options_edit(int(text - 1)))
 
-        self.guided_layout.addWidget(RowOfTitledWidgets({
+        wavefunction_parameters = {
             'Charge': self.charge_line,
             'Spin': self.spin_line,
             'Symmetry': self.guided_combo_wave_fct_symm,
-        }, title='Wavefunction parameters'))
+        }
+        if experimental():
+            self.electronic_states_button = QPushButton('Electronic states')
+            self.electronic_states_button.clicked.connect(self.electronic_states_edit)
+            self.electronic_states_button.setToolTip('Specify the electronic states (experimental)')
+            wavefunction_parameters[''] = self.electronic_states_button
+        self.guided_layout.addWidget(RowOfTitledWidgets(wavefunction_parameters, title='Wavefunction parameters'))
 
         self.guided_orbitals_input = OrbitalInput(self)
         self.checkbox_virtual_orbitals = QCheckBox()
@@ -327,6 +335,10 @@ class GuidedPane(QWidget):
             else:
                 self.method_row.ensure_not(['Functional'])
                 self.method_row.ensure({'Core Correlation': self.guided_combo_core_correlation, })
+            if hasattr(self, 'electronic_states_button'):
+                self.electronic_states_button.setVisible(
+                    re.sub('^df-', '', self.input_specification.method, flags=re.IGNORECASE).lower()
+                    in ('rks', 'uks', 'ccsd'))
         self.guided_combo_job_type.setCurrentText(self.input_specification['job_type'])
         if 'core_correlation' in self.input_specification:
             self.guided_combo_core_correlation.setCurrentText(self.input_specification['core_correlation'])
@@ -468,6 +480,18 @@ class GuidedPane(QWidget):
         new_input = self.input_specification.molpro_input()
         if not molpro_input.equivalent(self.input_pane.toPlainText(), new_input):
             self.input_pane.setPlainText(new_input)
+
+    def electronic_states_edit(self, flag):
+        # Experimental
+        dialog = ElectronicStatesDialog(self.input_specification.get('states'), parent=self)
+        if dialog.exec():
+            states = dialog.states()
+            if states:
+                self.input_specification['states'] = states
+            elif 'states' in self.input_specification:
+                self.input_specification.pop('states')
+            self.refresh_input_from_specification()
+            self.refresh()
 
     def thresholds_edit(self, flag):
         project_registry = pymolpro.registry('THRESH')
