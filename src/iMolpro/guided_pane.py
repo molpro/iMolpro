@@ -347,10 +347,7 @@ class GuidedPane(QWidget):
                 self.method_row.ensure({'Core Correlation': self.guided_combo_core_correlation, })
             if 'core' in self.input_specification.get('spaces', {}):
                 self.method_row.ensure_not(['Core Correlation'])  # superseded by the core space
-            if hasattr(self, 'electronic_states_button'):
-                self.electronic_states_button.setVisible(
-                    re.sub('^df-', '', self.input_specification.method, flags=re.IGNORECASE).lower()
-                    in ('rks', 'uks', 'ccsd', 'mcscf'))
+            self.update_electronic_states_button()
         self.guided_combo_job_type.setCurrentText(self.input_specification['job_type'])
         if 'core_correlation' in self.input_specification:
             self.guided_combo_core_correlation.setCurrentText(self.input_specification['core_correlation'])
@@ -389,6 +386,7 @@ class GuidedPane(QWidget):
                 # print('df option','density_fitting' in self.input_specification and self.input_specification['density_fitting'])
                 self.checkbox_df.setChecked(
                     'density_fitting' in self.input_specification and self.input_specification['density_fitting'])
+            self.update_electronic_states_button()  # density fitting may have changed
             self.refresh_input_from_specification()
         except KeyError:
             self.checkbox_df.setDisabled(True)
@@ -492,6 +490,16 @@ class GuidedPane(QWidget):
         new_input = self.input_specification.molpro_input()
         if not molpro_input.equivalent(self.input_pane.toPlainText(), new_input):
             self.input_pane.setPlainText(new_input)
+
+    def update_electronic_states_button(self):
+        """Show the Electronic states button only for methods that can use it: RKS, UKS, CCSD and MCSCF, and CC2
+        only with density fitting."""
+        if not hasattr(self, 'electronic_states_button'):
+            return
+        method = re.sub('^df-', '', self.input_specification.method or '', flags=re.IGNORECASE).lower()
+        self.electronic_states_button.setVisible(
+            method in ('rks', 'uks', 'ccsd', 'mcscf')
+            or (method == 'cc2' and bool(self.input_specification.get('density_fitting'))))
 
     def orbital_spaces_edit(self, flag):
         # Experimental
