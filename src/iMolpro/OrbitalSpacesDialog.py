@@ -1,14 +1,17 @@
 try:
     from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence
     from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QTableWidget, QTableWidgetItem, QLabel, \
         QHeaderView
 except ImportError:
     try:
         from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QKeySequence
         from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QTableWidget, QTableWidgetItem, QLabel, \
             QHeaderView
     except ImportError:
         from PyQt5.QtCore import Qt
+        from PyQt5.QtGui import QKeySequence
         from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QTableWidget, QTableWidgetItem, QLabel, \
             QHeaderView
 
@@ -72,6 +75,9 @@ class OrbitalSpacesDialog(QDialog):
         layout.addWidget(self.message)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok_button.setShortcut(QKeySequence('Ctrl+Return'))  # accept without leaving the keyboard
+        ok_button.setToolTip('Ctrl+Return')
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -109,6 +115,7 @@ class OrbitalSpacesDialog(QDialog):
         return result
 
     def accept(self):
+        self.table.setFocus()  # commits a cell that is still being edited
         try:
             self.spaces()
         except ValueError as e:

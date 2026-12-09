@@ -1,13 +1,16 @@
 import logging
 
 try:
+    from PySide6.QtGui import QKeySequence
     from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QHBoxLayout, QTableWidget, \
         QTableWidgetItem, QPushButton, QLabel, QHeaderView
 except ImportError:
     try:
+        from PyQt6.QtGui import QKeySequence
         from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QHBoxLayout, QTableWidget, \
             QTableWidgetItem, QPushButton, QLabel, QHeaderView
     except ImportError:
+        from PyQt5.QtGui import QKeySequence
         from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QHBoxLayout, QTableWidget, \
             QTableWidgetItem, QPushButton, QLabel, QHeaderView
 
@@ -65,8 +68,12 @@ class ElectronicStatesDialog(QDialog):
 
         row_buttons = QHBoxLayout()
         add_button = QPushButton('Add')
-        add_button.clicked.connect(lambda: self.add_row({}))
+        add_button.setShortcut(QKeySequence('Ctrl+N'))
+        add_button.setToolTip('Ctrl+N')
+        add_button.clicked.connect(lambda: self.add_row({}, select=True))
         remove_button = QPushButton('Remove')
+        remove_button.setShortcut(QKeySequence('Ctrl+D'))
+        remove_button.setToolTip('Remove the selected rows: Ctrl+D')
         remove_button.clicked.connect(self.remove_selected_rows)
         row_buttons.addWidget(add_button)
         row_buttons.addWidget(remove_button)
@@ -77,6 +84,9 @@ class ElectronicStatesDialog(QDialog):
         layout.addWidget(self.message)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok_button.setShortcut(QKeySequence('Ctrl+Return'))  # accept without leaving the keyboard
+        ok_button.setToolTip('Ctrl+Return')
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -85,7 +95,7 @@ class ElectronicStatesDialog(QDialog):
             self.add_row(state)
         self.resize(560, 320)
 
-    def add_row(self, state: dict):
+    def add_row(self, state: dict, select: bool = False):
         row = self.table.rowCount()
         self.table.insertRow(row)
         for column, field in enumerate(FIELDS):
@@ -97,9 +107,13 @@ class ElectronicStatesDialog(QDialog):
             else:
                 text = str(value)
             self.table.setItem(row, column, QTableWidgetItem(text))
+        if select:  # ready to type into
+            self.table.setFocus()
+            self.table.setCurrentCell(row, 0)
 
     def remove_selected_rows(self):
-        for row in sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True):
+        rows = {i.row() for i in self.table.selectedIndexes()} or {self.table.currentRow()} - {-1}
+        for row in sorted(rows, reverse=True):
             self.table.removeRow(row)
 
     def _cell(self, row, column) -> str:
@@ -129,6 +143,7 @@ class ElectronicStatesDialog(QDialog):
         return result
 
     def accept(self):
+        self.table.setFocus()  # commits a cell that is still being edited
         try:
             self.states()
         except ValueError as e:
