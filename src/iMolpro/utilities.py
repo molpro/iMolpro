@@ -96,6 +96,7 @@ class QVimPlainTextEdit(QPlainTextEdit):
         self.pendingOperator = None
         self.operatorCount = 1
         self.pendingReplace = False
+        self.pendingG = None
         self.pendingCharMotion = None
         self.charMotionTotal = 1
         self.register = ''
@@ -135,7 +136,7 @@ class QVimPlainTextEdit(QPlainTextEdit):
     def _isNeutral(self):
         """True between commands: normal mode, nothing pending, nothing being typed into."""
         return (self.vimMode == VimMode.normal and self.pendingOperator is None
-                and not self.pendingCharMotion and not self.pendingReplace
+                and not self.pendingCharMotion and not self.pendingReplace and not self.pendingG
                 and not self.countBuffer and not self.searching)
 
     def _dotRecordBefore(self, e):
@@ -179,6 +180,17 @@ class QVimPlainTextEdit(QPlainTextEdit):
         if key in (Key.Key_Shift, Key.Key_Control, Key.Key_Alt, Key.Key_Meta):
             return
 
+        # arrow keys / End / Home behave as h j k l / $ / 0 (also as operator motions, e.g. d<Down>)
+        if not (self.pendingReplace or self.pendingCharMotion or self.pendingG):
+            arrow = {Key.Key_Left: Key.Key_H, Key.Key_Right: Key.Key_L, Key.Key_Up: Key.Key_K,
+                     Key.Key_Down: Key.Key_J, Key.Key_End: Key.Key_Dollar}.get(key)
+            if arrow is not None:
+                key, shift = arrow, False
+            elif key == Key.Key_Home:
+                self.countBuffer = ''
+                self._moveToColumn0()
+                return
+
         if self.pendingReplace:
             self.pendingReplace = False
             self.enterMode(VimMode.normal)
@@ -188,6 +200,16 @@ class QVimPlainTextEdit(QPlainTextEdit):
                 cursor.insertText(e.text())
                 cursor.movePosition(QTextCursor.Left)
                 self.setTextCursor(cursor)
+            return
+
+        if self.pendingG:
+            g_repeat, g_hadCount = self.pendingG
+            self.pendingG = None
+            if key == Key.Key_G and not shift:  # gg
+                self._applyLineMotion(self._lineTarget(Key.Key_G, g_repeat, True if g_hadCount else None, top=True))
+            else:
+                self.pendingOperator = None
+                self.enterMode(VimMode.normal)
             return
 
         if self.pendingCharMotion:
@@ -209,7 +231,7 @@ class QVimPlainTextEdit(QPlainTextEdit):
         # counts: leading digits accumulate; a bare '0' (no count yet) is the "start of line" motion
         if Key.Key_0 <= key <= Key.Key_9 and e.text().isdigit():
             if e.text() == '0' and not self.countBuffer:
-                self.moveCursor(QTextCursor.StartOfLine)
+                self._moveToColumn0()
             else:
                 self.countBuffer += e.text()
                 self.establishStatus((self.pendingOperator or '') + self.countBuffer)
@@ -218,6 +240,57 @@ class QVimPlainTextEdit(QPlainTextEdit):
         hadCount = bool(self.countBuffer)
         repeat = int(self.countBuffer) if self.countBuffer else 1
         self.countBuffer = ''
+
+        if self.pendingOperator is None and shift and key in (Key.Key_D, Key.Key_C):
+            # D = d$, C = c$ (count extends to following lines)
+            self.pendingOperator = 'd' if key == Key.Key_D else 'c'
+            self.operatorCount = 1
+            self._toEndOfLine(repeat)
+            return
+
+        if self.pendingOperator is None and shift and key == Key.Key_S:
+            self._applyLinewiseOperator('c', repeat)  # S = cc
+            return
+
+        if self.pendingOperator is None and not shift and key == Key.Key_S:
+            self.pendingOperator = 'c'  # s = cl
+            self.operatorCount = 1
+            cursor = self.textCursor()
+            origin = cursor.position()
+            cursor.movePosition(QTextCursor.Right, QTextCursor.MoveAnchor, repeat)
+            self._finishCharwiseOperator(origin, cursor.position())
+            return
+
+        if self.pendingOperator is None and shift and key == Key.Key_X:
+            cursor = self.textCursor()  # X = dh
+            origin = cursor.position()
+            cursor.movePosition(QTextCursor.Left, QTextCursor.MoveAnchor, repeat)
+            if cursor.position() != origin:
+                self.pendingOperator = 'd'
+                self._finishCharwiseOperator(origin, cursor.position())
+            return
+
+        if self.pendingOperator is None and shift and key == Key.Key_J:
+            self._joinLines(repeat)
+            return
+
+        if not shift and key == Key.Key_G:
+            self.pendingG = (repeat, hadCount)
+            self.establishStatus((self.pendingOperator or '') + 'g')
+            return
+
+        if (shift and key in (Key.Key_G, Key.Key_H, Key.Key_M, Key.Key_L)) or \
+                (self.pendingOperator and key in (Key.Key_J, Key.Key_K) and not shift):
+            self._applyLineMotion(self._lineTarget(key, repeat, hadCount))
+            return
+
+        if key in (Key.Key_AsciiCircum, Key.Key_Underscore):
+            if key == Key.Key_Underscore and self.pendingOperator:
+                self._applyLinewiseOperator(self.pendingOperator, self.operatorCount * repeat)
+                self.pendingOperator = None
+            else:
+                self._moveToColumn0(firstNonBlank=True)
+            return
 
         if shift and key in (Key.Key_W, Key.Key_B, Key.Key_E):
             total = (self.operatorCount if self.pendingOperator else 1) * repeat
@@ -243,16 +316,7 @@ class QVimPlainTextEdit(QPlainTextEdit):
             return
 
         if key == Key.Key_Dollar:
-            if self.pendingOperator in ('d', 'c', 'y'):
-                origin = self.textCursor().position()
-                cursor = self.textCursor()
-                cursor.movePosition(QTextCursor.EndOfLine)
-                self._finishCharwiseOperator(origin, cursor.position())
-            else:
-                cursor = self.textCursor()
-                cursor.movePosition(QTextCursor.EndOfLine)
-                self.setTextCursor(cursor)
-                self.enterMode(VimMode.normal)
+            self._toEndOfLine((self.operatorCount if self.pendingOperator else 1) * repeat)
             return
 
         if key == Key.Key_Y and shift:
@@ -307,17 +371,6 @@ class QVimPlainTextEdit(QPlainTextEdit):
                 cursor.insertBlock()
             self.setTextCursor(cursor)
             self.enterMode(VimMode.insert)
-        elif key == Key.Key_G:
-            # a trailing newline gives Qt one more block than vim counts as a line - a
-            # doc-final empty block is that artifact, not a real last line, so exclude it
-            last_block = self.document().blockCount() - 1
-            if last_block > 0 and self.document().findBlockByNumber(last_block).text() == '':
-                last_block -= 1
-            target_block = min(repeat - 1, last_block) if hadCount else last_block
-            cursor = self.textCursor()
-            cursor.movePosition(QTextCursor.Start)
-            cursor.movePosition(QTextCursor.NextBlock, QTextCursor.MoveAnchor, target_block)
-            self.setTextCursor(cursor)
         elif key == Key.Key_AsciiTilde:
             cursor = self.textCursor()
             for _ in range(repeat):
@@ -359,6 +412,100 @@ class QVimPlainTextEdit(QPlainTextEdit):
             self.searching = True
             self.establishStatus(e.text())
 
+    def _lastLine(self):
+        """Last real line number. A trailing newline gives Qt one more block than vim counts
+        as a line - a doc-final empty block is that artifact, so exclude it."""
+        last_block = self.document().blockCount() - 1
+        if last_block > 0 and self.document().findBlockByNumber(last_block).text() == '':
+            last_block -= 1
+        return last_block
+
+    def _lineTarget(self, key, repeat, hadCount, top=False):
+        """Target block number for the linewise motions G/gg, H, M, L, j, k."""
+        cur = self.textCursor().blockNumber()
+        last = self._lastLine()
+        if key == Key.Key_G:
+            if not hadCount:
+                return 0 if top else last
+            return max(0, min(repeat - 1, last))
+        if key in (Key.Key_J, Key.Key_K):
+            count = self.operatorCount * repeat
+            target = cur + count if key == Key.Key_J else cur - count
+            return None if target < 0 or target > last else target
+        first_vis = self.firstVisibleBlock().blockNumber()
+        last_vis = min(last, self.cursorForPosition(QPoint(0, self.viewport().height() - 1)).blockNumber())
+        if key == Key.Key_H:
+            return min(first_vis + repeat - 1, last_vis)
+        if key == Key.Key_L:
+            return max(last_vis - repeat + 1, first_vis)
+        return (first_vis + last_vis) // 2  # M
+
+    def _applyLineMotion(self, target):
+        """Move to line `target` (first non-blank), or apply the pending operator linewise
+        from the current line to it. None means the motion failed (nothing happens)."""
+        op = self.pendingOperator
+        self.pendingOperator = None
+        if target is None:
+            return
+        if op in ('d', 'c', 'y'):
+            cur = self.textCursor().blockNumber()
+            self.pendingOperator = op
+            self._applyLinewiseRange(op, min(cur, target), max(cur, target))
+            self.pendingOperator = None
+            return
+        cursor = QTextCursor(self.document().findBlockByNumber(target))
+        self.setTextCursor(cursor)
+        self._moveToColumn0(firstNonBlank=True)
+
+    def _moveToColumn0(self, firstNonBlank=False):
+        cursor = self.textCursor()
+        origin = cursor.position()
+        cursor.movePosition(QTextCursor.StartOfBlock)
+        if firstNonBlank:
+            text = cursor.block().text()
+            cursor.movePosition(QTextCursor.Right, QTextCursor.MoveAnchor, len(text) - len(text.lstrip()))
+        if self.pendingOperator in ('d', 'c', 'y'):
+            self._finishCharwiseOperator(origin, cursor.position())
+        else:
+            self.setTextCursor(cursor)
+            self.enterMode(VimMode.normal)
+
+    def _toEndOfLine(self, count):
+        """$ (and D/C): end of the line `count - 1` lines down."""
+        cursor = self.textCursor()
+        origin = cursor.position()
+        if count > 1:
+            cursor.movePosition(QTextCursor.NextBlock, QTextCursor.MoveAnchor, count - 1)
+        cursor.movePosition(QTextCursor.EndOfBlock)
+        if self.pendingOperator in ('d', 'c', 'y'):
+            self._finishCharwiseOperator(origin, cursor.position())
+        else:
+            self.setTextCursor(cursor)
+            self.enterMode(VimMode.normal)
+
+    def _joinLines(self, count):
+        """J: join `count` lines (at least 2) with a single space."""
+        cursor = self.textCursor()
+        cursor.beginEditBlock()
+        for _ in range(max(count, 2) - 1):
+            cursor.movePosition(QTextCursor.EndOfBlock)
+            if not cursor.block().next().isValid():
+                break
+            cursor.movePosition(QTextCursor.NextBlock, QTextCursor.KeepAnchor)
+            cursor.movePosition(QTextCursor.StartOfBlock, QTextCursor.KeepAnchor)
+            cursor.removeSelectedText()
+            nxt = self.document().characterAt(cursor.position())
+            joiner = ' ' if cursor.positionInBlock() > 0 and str(nxt) not in (')', '\x00') \
+                     and not cursor.block().text().endswith(' ') else ''
+            # drop leading blanks of the joined line
+            while str(self.document().characterAt(cursor.position())) in (' ', '\t'):
+                cursor.deleteChar()
+            cursor.insertText(joiner)
+            if joiner:
+                cursor.movePosition(QTextCursor.Left)
+        cursor.endEditBlock()
+        self.setTextCursor(cursor)
+
     def _finishCharwiseOperator(self, origin, target):
         """origin/target delimit a charwise range for the pending d/c/y operator (either order).
         y never moves the cursor; d/c leave it at the range's start; c continues into insert mode."""
@@ -381,7 +528,13 @@ class QVimPlainTextEdit(QPlainTextEdit):
 
     def _applyLinewiseOperator(self, op, count):
         """dd/cc/yy (and their counted forms): op applied to `count` whole lines from the cursor."""
-        cursor = self.textCursor()
+        first = self.textCursor().blockNumber()
+        self._applyLinewiseRange(op, first, first + count - 1)
+
+    def _applyLinewiseRange(self, op, first, last):
+        """op applied to whole lines first..last (block numbers, inclusive)."""
+        count = last - first + 1
+        cursor = QTextCursor(self.document().findBlockByNumber(first))
         cursor.movePosition(QTextCursor.StartOfBlock)
         start = cursor.position()
         moved = 0
