@@ -232,6 +232,13 @@ class GuidedPane(QWidget):
         self.guided_combo_functional.currentTextChanged.connect(
             lambda text: self.input_specification_change('density_functional', text))
 
+        self.guided_combo_gridacc = QComboBox(self)
+        self.guided_combo_gridacc.addItems(molpro_input.InputSpecification.grid_accuracies)
+        self.guided_combo_gridacc.setToolTip('Global accuracy of the integration grid (gridacc)')
+        self.guided_combo_gridacc.hide()
+        self.guided_combo_gridacc.currentTextChanged.connect(
+            lambda text: self.input_specification_change('gridacc', text))
+
         self.guided_combo_core_correlation = QComboBox(self)
         self.guided_combo_core_correlation.addItems(['large', 'mixed', 'small'])
         self.guided_combo_core_correlation.hide()
@@ -334,16 +341,19 @@ class GuidedPane(QWidget):
             self.guided_combo_method.setCurrentIndex(method_index)
             if re.match('[ru]ks', self.input_specification.method, flags=re.IGNORECASE):
                 self.method_row.ensure_not(['Core Correlation'])
-                self.method_row.ensure({'Functional': self.guided_combo_functional, })
+                self.method_row.ensure({'Functional': self.guided_combo_functional,
+                                        'Grid accuracy': self.guided_combo_gridacc, })
                 if not self.input_specification.density_functional:
                     self.input_specification.density_functional = self.guided_combo_functional.itemText(0)
                 self.guided_combo_functional.setCurrentIndex(self.guided_combo_functional.findText(
                     self.input_specification.density_functional, MatchFlag.MatchFixedString))
+                self.guided_combo_gridacc.setCurrentIndex(max(0, self.guided_combo_gridacc.findText(
+                    self.input_specification.gridacc, MatchFlag.MatchFixedString)))
             elif re.match('[ru]hf', self.input_specification.method):
-                self.method_row.ensure_not(['Functional'])
+                self.method_row.ensure_not(['Functional', 'Grid accuracy'])
                 self.method_row.ensure_not(['Core Correlation'])
             else:
-                self.method_row.ensure_not(['Functional'])
+                self.method_row.ensure_not(['Functional', 'Grid accuracy'])
                 self.method_row.ensure({'Core Correlation': self.guided_combo_core_correlation, })
             if 'core' in self.input_specification.get('spaces', {}):
                 self.method_row.ensure_not(['Core Correlation'])  # superseded by the core space
@@ -453,6 +463,8 @@ class GuidedPane(QWidget):
             self.input_specification.set_job_type([k for k, v in molpro_input.job_types().items() if v == value][0])
         elif key == 'density_functional':
             self.input_specification.density_functional = value
+        elif key == 'gridacc':
+            self.input_specification.gridacc = value
         elif key == 'charge':
             if value == '-': return
             try:
