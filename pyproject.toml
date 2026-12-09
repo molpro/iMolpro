@@ -11,7 +11,7 @@ requires-python = ">=3.10"
 dynamic = ["version"]
 dependencies = [
     "pyside6<6.13",
-    "pymolpro>=1.22.3",
+    "pymolpro>=1.22.4",
     "pysjef>=1.45.35",
     "pubchempy>=1",
     "chemspipy>=2",
