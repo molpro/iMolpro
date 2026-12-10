@@ -331,6 +331,10 @@ class GuidedPane(QWidget):
             self.charge_line.setText('0')
 
         self.spin_line.refresh(self.input_specification.with_defaults['spin'])
+        # explicit states carry their own charge and spin
+        has_states = bool(self.input_specification.get('states'))
+        self.charge_line.setEnabled(not has_states)
+        self.spin_line.setEnabled(not has_states)
 
         if self.input_specification is not None:
             if self.input_specification.method is None:
@@ -355,8 +359,8 @@ class GuidedPane(QWidget):
             else:
                 self.method_row.ensure_not(['Functional', 'Grid accuracy'])
                 self.method_row.ensure({'Core Correlation': self.guided_combo_core_correlation, })
-            if 'core' in self.input_specification.get('spaces', {}):
-                self.method_row.ensure_not(['Core Correlation'])  # superseded by the core space
+            # a core space supersedes core correlation
+            self.guided_combo_core_correlation.setEnabled('core' not in self.input_specification.get('spaces', {}))
             self.update_electronic_states_button()
         self.guided_combo_job_type.setCurrentText(self.input_specification['job_type'])
         if 'core_correlation' in self.input_specification:
