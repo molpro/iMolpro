@@ -107,3 +107,12 @@ def test_orbital_list_select_row_scrolls_selection_into_view(qtbot):
     qtbot.waitExposed(widget)
     assert widget.currentRow() == 30
     assert widget.viewport().rect().contains(widget.visualItemRect(widget.item(30)))
+
+
+def test_relevant_spaces():
+    from iMolpro.OrbitalSpacesDialog import relevant_spaces
+    assert relevant_spaces('rhf') == ['closed', 'occ']
+    assert relevant_spaces('CCSD') == ['core', 'closed', 'occ']
+    assert relevant_spaces('mcscf') == ['frozen', 'closed', 'occ']
+    for m in ('MRCI', 'nevpt2', 'CASPT2'):
+        assert relevant_spaces(m) == ['frozen', 'core', 'closed', 'occ', 'mcclosed', 'mcocc']
