@@ -508,20 +508,21 @@ class GuidedPane(QWidget):
             self.input_pane.setPlainText(new_input)
 
     def update_electronic_states_button(self):
-        """Show the Electronic states button only for methods that can use it: RKS, UKS, CCSD and MCSCF, and CC2
+        """Show the Electronic states button only for methods that can use it: RKS, UKS, CCSD, MCSCF and the multireference methods, and CC2
         only with density fitting."""
         if not hasattr(self, 'electronic_states_button'):
             return
         method = re.sub('^df-', '', self.input_specification.method or '', flags=re.IGNORECASE).lower()
         self.electronic_states_button.setVisible(
-            method in ('rks', 'uks', 'ccsd', 'mcscf')
+            method in ('rks', 'uks', 'ccsd', 'mcscf', 'mrci', 'nevpt2', 'caspt2')
             or (method == 'cc2' and bool(self.input_specification.get('density_fitting'))))
 
     def orbital_spaces_edit(self, flag):
         # Experimental
         point_group = self.parent.initial_point_group()
         dialog = OrbitalSpacesDialog(self.input_specification.get('spaces'),
-                                     n_symmetries=molpro_input.number_of_symmetries(point_group), parent=self)
+                                     n_symmetries=molpro_input.number_of_symmetries(point_group), parent=self,
+                                     method=self.input_specification.method)
         if dialog.exec():
             spaces = dialog.spaces()
             if spaces:
