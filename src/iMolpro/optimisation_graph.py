@@ -21,9 +21,9 @@ GRADIENT_COLOUR_FAINT = QColor(230, 120, 20, 70)
 
 
 class OptimisationGraph(QWidget):
-    r"""Energy relative to the lowest one, gradient norm and convergence measure, all logarithmic on a
+    r"""Energy difference from the final one, gradient norm and convergence measure, all logarithmic on a
     single axis, against step of a geometry optimisation. Values that are not positive (such as the
-    energy of the lowest point) can't be shown on a log axis, and are left out. The tick labels are
+    energy of the final point) can't be shown on a log axis, and are left out. The tick labels are
     drawn inside the plot, so that the widget needs hardly any space around it. Clicking or dragging
     selects the nearest step, announced through `stepSelected`; `set_step` moves the highlighted step
     without emitting it."""
@@ -76,8 +76,10 @@ class OptimisationGraph(QWidget):
     def _series(self):
         r"""((energy, gradient, convergence) log10 series, lowest and highest decade of the shared axis)"""
         usable = [v for v in self.energies if v is not None and not math.isnan(v)]
-        lowest = min(usable) if usable else 0.0
-        series = [self._log([None if v is None else v - lowest for v in self.energies]),
+        # relative to the final energy, in magnitude: following an excited state the energy can rise
+        # during the optimisation, so that the lowest energy is not the converged one
+        final = usable[-1] if usable else 0.0
+        series = [self._log([None if v is None else abs(v - final) for v in self.energies]),
                   self._log(self.gradients), self._log(self.convergences)]
         every = [v for one in series for v in one if v is not None]
         if not every:

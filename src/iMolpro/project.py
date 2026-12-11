@@ -173,7 +173,16 @@ def optimization_trajectory(root) -> list[dict] | None:
     # molecule that the optimisation ends with, which is again of the method being optimised.
     if frames and frames[-1]['energy'] is None:
         for child in optimisation.xpath('./molpro-output:molecule', namespaces=ns)[-1:]:
-            frames[-1]['energy'] = _float_or_none(child.get('energy'))
+            energy = _float_or_none(child.get('energy'))
+            # This final molecule may be a re-evaluation of a different state (eg the ground state, when an
+            # excited state is optimised). The converged step moves the energy hardly more than the steps before
+            # it did, so a value far from that of the step before is not the energy being optimised.
+            energies = [f['energy'] for f in frames[:-1] if f['energy'] is not None]
+            allowed = 1e-3
+            if len(energies) > 1:
+                allowed = max(allowed, 10 * abs(energies[-1] - energies[-2]))
+            if energy is not None and (not energies or abs(energy - energies[-1]) < allowed):
+                frames[-1]['energy'] = energy
     for frame in frames:
         del frame['listed']
 
@@ -188,8 +197,12 @@ def optimization_trajectory(root) -> list[dict] | None:
         previous, last = frames[-2], frames[-1]
         if all(abs(a['xyz'][k] - b['xyz'][k]) < 1e-4 for a, b in zip(previous['atoms'], last['atoms'])
                for k in range(3)):
-            # keep the final geometry and energy, with the convergence data of the step it repeats
+            # keep the final geometry, with the energy and convergence data of the step it repeats. The
+            # energy of the re-evaluation is not used, as it can be of a different state (eg the
+            # ground state when an excited state is being optimised).
             last['gradient'], last['convergence'] = previous['gradient'], previous['convergence']
+            if previous['energy'] is not None:
+                last['energy'] = previous['energy']
             del frames[-2]
     return frames if len(frames) >= 2 else None
 
