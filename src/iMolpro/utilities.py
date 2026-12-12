@@ -714,21 +714,25 @@ class QVimPlainTextEdit(QPlainTextEdit):
         self.lower()
         self.statusLine.show()
 
+    #: The status line text and tooltip for each vim mode that is emulated
+    _MODE_STATUS = {
+        VimMode.insert: ('-- INSERT --', 'Vim Insert mode: keys are typed into the text. Press ESC for Normal mode.'),
+        VimMode.normal: ('-- NORMAL --', 'Vim Normal mode: keys are commands, not text. Press i for Insert mode.'),
+    }
+
     def enterMode(self, mode: VimMode):
         self.vimMode = mode
         self.setCursorWidth(8 if mode == VimMode.normal else 1)
-        if mode == VimMode.insert:
-            self.establishStatus('-- INSERT --')
-            self.statusLine.setToolTip('Press ESC to enter vim Normal Mode')
+        if mode in self._MODE_STATUS:
+            message, tooltip = self._MODE_STATUS[mode]
+            self.establishStatus(message)
+            self.statusLine.setToolTip(tooltip)
         elif mode == VimMode.replace:
             self.establishStatus('-- REPLACE --')
         elif mode == VimMode.visual:
             self.establishStatus('-- VISUAL --')
         elif mode == VimMode.commandline:
             self.establishStatus(':')
-        elif mode == VimMode.normal:
-            self.establishStatus('-- NORMAL --')
-            self.statusLine.setToolTip('Press i to enter vim Insert Mode')
 
     def search_and_move(self, search_string=None, reverse=False):
         if search_string:
