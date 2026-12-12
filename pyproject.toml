@@ -19,7 +19,7 @@ dynamic = ["version"]
 dependencies = [
     "pyside6<6.13",
     "pysjef>=1.45.37",
-    "pymolpro>=1.22.6",
+    "pymolpro>=1.22.7",
     "pubchempy>=1",
     "chemspipy>=2",
     "jsonschema>=4",
