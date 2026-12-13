@@ -21,7 +21,7 @@ except:
     South = QTabWidget.South
 
 from .draggabletabwidget import DraggableTabWidget
-from .project import milestone_jobstep_count, is_intermediate_optimisation_node
+from .project import milestone_jobstep_count, is_intermediate_optimisation_node, SLURM_OUTPUT_SUFFIX
 from .utilities import ViewFile, atoms_from_xyz
 from .vtk_molecule_widget import MoleculeDisplay, orbital_key
 
@@ -459,5 +459,10 @@ class OutputTabWidget(MyTabWidget):
         if not shown:  # don't override a choice made since the output was shown
             self.setCurrentIndex(index)
 
+    #: The tab label for each file suffix. The project is named in the status line, so the file's name is not needed.
+    SUFFIX_LABELS = {'inp': 'input', 'out': 'output', 'xml': 'xml', 'log': 'log', 'stdout': 'stdout',
+                     'stderr': 'stderr', SLURM_OUTPUT_SUFFIX: 'Slurm output'}
+
     def label(self, suffix: str) -> str:
-        return os.path.basename(self.parent.project.filename(suffix, run=(self.parent.project.run_directory)))
+        return self.SUFFIX_LABELS.get(suffix) or os.path.basename(
+            self.parent.project.filename(suffix, run=(self.parent.project.run_directory)))
