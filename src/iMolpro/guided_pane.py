@@ -322,12 +322,12 @@ class GuidedPane(QWidget):
         r"""Make Tab visit the controls in the order that they appear on the screen"""
         chooser = self.basis_and_hamiltonian_chooser
         ordered = [self.guided_combo_job_type, self.guided_combo_method, self.guided_combo_functional,
-                   self.guided_combo_gridacc, self.guided_combo_core_correlation, self.checkbox_df,
+                   self.guided_combo_gridacc, self.guided_combo_core_correlation,
                    chooser.combo_hamiltonian, chooser.guided_combo_basis_quality, chooser.basis_selector,
                    self.charge_line, self.spin_line, self.guided_combo_wave_fct_symm,
                    getattr(self, 'orbital_spaces_button', None), getattr(self, 'electronic_states_button', None),
                    self.guided_orbitals_input, self.checkbox_virtual_orbitals, self.combo_properties,
-                   self.guided_combo_orientation, self.step_options_combo, self.thresholds_button,
+                   self.guided_combo_orientation, self.checkbox_df, self.step_options_combo, self.thresholds_button,
                    self.print_button]
         chain = []
         for widget in ordered:
@@ -338,13 +338,17 @@ class GuidedPane(QWidget):
                 [w for w in widget.findChildren(QWidget) if w.focusPolicy() != Qt.FocusPolicy.NoFocus]
             chain += parts
         for first, second in zip(chain, chain[1:]):
-            QWidget.setTabOrder(first, second)
+            # (Qt warns if they are not yet in the same window, as happens before the pane is put in its window;
+            # refresh() tries again)
+            if first.window() is second.window() and first.window() is not first:
+                QWidget.setTabOrder(first, second)
 
     @property
     def input_specification(self):
         return self.parent.input_specification
 
     def refresh(self):
+        self._set_tab_order()  # the basis selector's controls come and go
         self.guided_combo_orientation.setCurrentText(
             self.input_specification['orientation'] if 'orientation' in self.input_specification else '')
         self.guided_combo_wave_fct_symm.setCurrentText(self.input_specification.with_defaults['symmetry'])
