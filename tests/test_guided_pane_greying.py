@@ -1,3 +1,4 @@
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 from pymolpro.molpro_input import InputSpecification
 
@@ -64,3 +65,22 @@ def test_tab_reaches_hamiltonian_and_quality_in_screen_order(qtbot):
         widget = widget.nextInFocusChain()
     assert order.index(pane.guided_combo_method) < order.index(chooser.combo_hamiltonian) \
            < order.index(chooser.guided_combo_basis_quality) < order.index(pane.guided_combo_wave_fct_symm)
+
+
+def test_tab_reaches_density_fitting_checkbox_after_orientation(qtbot):
+    from PySide6.QtWidgets import QVBoxLayout
+    parent = _Parent('geometry={o;h,o,1;h,o,1,h,104}\nbasis=cc-pvdz\n{df-rhf}\n')
+    qtbot.addWidget(parent)
+    pane = GuidedPane(parent)
+    QVBoxLayout(parent).addWidget(pane)
+    pane.refresh()
+    parent.show()
+    reachable = []
+    widget = pane.guided_combo_job_type
+    for _ in range(100):
+        if widget.isVisible() and widget.isEnabled() and widget.focusPolicy() & Qt.FocusPolicy.TabFocus:
+            reachable.append(widget)
+        widget = widget.nextInFocusChain()
+    assert pane.checkbox_df.isEnabled()
+    assert reachable.index(pane.guided_combo_orientation) + 1 == reachable.index(pane.checkbox_df)
+    assert reachable.index(pane.checkbox_df) < reachable.index(pane.step_options_combo)

@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtTest import QTest
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QDialogButtonBox
 
@@ -51,7 +52,6 @@ def test_options_dialog_tab_reaches_the_entry_chooser(qtbot):
 
 
 def _press(widget, key):
-    from PySide6.QtTest import QTest
     QTest.keyClick(widget, key)
 
 
@@ -71,7 +71,9 @@ def test_return_opens_a_combo_box_and_arrows_and_return_choose(qtbot):
         assert combo.view().isVisible()
         _press(combo.view(), Qt.Key_Down)
         _press(combo.view(), Qt.Key_Return)
+        QTest.qWait(100)
         assert combo.currentText() == 'b'
+        assert not combo.view().isVisible()  # the list closes, and is not reopened by the same key press
     finally:
         QApplication.instance().removeEventFilter(keys)
 
@@ -92,3 +94,56 @@ def test_checkable_combo_box_can_be_ticked_from_the_keyboard(qtbot):
     assert combo.view().isVisible()  # stays open for further choices
     _press(combo.view(), Qt.Key_Space)  # unticks
     assert combo.currentData() == []
+
+
+def test_tab_closes_the_open_list_and_moves_on(qtbot):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QComboBox, QVBoxLayout, QWidget
+    from iMolpro.dialog_keys import ComboBoxReturnOpens
+    keys = ComboBoxReturnOpens(QApplication.instance())
+    QApplication.instance().installEventFilter(keys)
+    try:
+        window = QWidget()
+        layout = QVBoxLayout(window)
+        first, second, third = QComboBox(), QComboBox(), QComboBox()
+        for combo in (first, second, third):
+            combo.addItems(['a', 'b'])
+            layout.addWidget(combo)
+        qtbot.addWidget(window)
+        window.show()
+        qtbot.waitExposed(window)
+        window.activateWindow()
+        second.setFocus()
+        _press(second, Qt.Key_Return)
+        assert second.view().isVisible()
+        _press(second.view(), Qt.Key_Tab)
+        assert not second.view().isVisible()
+        assert window.focusWidget() is third
+        _press(third, Qt.Key_Return)
+        _press(third.view(), Qt.Key_Backtab)
+        assert not third.view().isVisible()
+        assert window.focusWidget() is second
+    finally:
+        QApplication.instance().removeEventFilter(keys)
+
+
+def test_filter_survives_widgets_whose_parent_attribute_is_not_a_method(qtbot):
+    r"""Some of our widgets (the project window, the guided pane) have a 'parent' attribute that hides the
+    method, which the key filter must not depend on."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QWidget
+    from iMolpro.dialog_keys import ComboBoxReturnOpens
+
+    class Awkward(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.parent = None
+
+    keys = ComboBoxReturnOpens(QApplication.instance())
+    widget = Awkward()
+    qtbot.addWidget(widget)
+    for key in (Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return):
+        for modifier in (Qt.NoModifier, Qt.ShiftModifier):
+            from PySide6.QtCore import QEvent
+            from PySide6.QtGui import QKeyEvent
+            assert keys.eventFilter(widget, QKeyEvent(QEvent.KeyPress, key, modifier)) is False
