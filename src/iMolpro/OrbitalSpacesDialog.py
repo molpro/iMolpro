@@ -17,6 +17,8 @@ except ImportError:
         from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QTableWidget, QTableWidgetItem, QLabel, \
             QHeaderView
 
+from .dialog_keys import bind, bind_action, keyboard_friendly
+
 #: The orbital spaces that can be defined, as keys of the 'spaces' item of the molpro_input schema, with a description
 SPACES = {
     'frozen': 'Frozen orbitals: not correlated, and not optimised in multiconfigurational calculations',
@@ -100,9 +102,7 @@ class OrbitalSpacesDialog(QDialog):
         layout.addWidget(self.message)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        ok_button.setShortcut(QKeySequence('Ctrl+Return'))  # accept without leaving the keyboard
-        ok_button.setToolTip('Ctrl+Return')
+        keyboard_friendly(self, buttons)  # accept without leaving the keyboard
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

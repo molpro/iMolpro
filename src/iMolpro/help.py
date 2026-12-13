@@ -106,6 +106,8 @@ class HelpMainWindow(QMainWindow):
     def setSource(self, url: QUrl):
         self.window.setSource(url)
 
+from .dialog_keys import keyboard_friendly
+
 
 def help_dialog(file: str, parent=None):
     """
@@ -121,6 +123,7 @@ def help_dialog(file: str, parent=None):
     help_window.setLayout(layout)
     layout.addWidget(help_pane)
     button_box = QDialogButtonBox(QDialogButtonBox.Ok)
+    keyboard_friendly(help_window, button_box)
     layout.addWidget(button_box)
     button_box.accepted.connect(help_window.close)
     help_window.exec()

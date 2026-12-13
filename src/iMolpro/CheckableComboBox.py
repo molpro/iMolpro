@@ -1,16 +1,16 @@
 try:
-    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtCore import QEvent, QObject, Qt
     from PySide6.QtGui import QPalette, QFontMetrics, QStandardItem
-    from PySide6.QtWidgets import QComboBox, QStyledItemDelegate
+    from PySide6.QtWidgets import QApplication, QComboBox, QStyledItemDelegate
 except ImportError:
     try:
-        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtCore import QEvent, QObject, Qt
         from PyQt6.QtGui import QPalette, QFontMetrics, QStandardItem
-        from PyQt6.QtWidgets import QComboBox, QStyledItemDelegate
+        from PyQt6.QtWidgets import QApplication, QComboBox, QStyledItemDelegate
     except ImportError:
-        from PyQt5.QtCore import QEvent, Qt
+        from PyQt5.QtCore import QEvent, QObject, Qt
         from PyQt5.QtGui import QPalette, QFontMetrics, QStandardItem
-        from PyQt5.QtWidgets import QComboBox, QStyledItemDelegate
+        from PyQt5.QtWidgets import QApplication, QComboBox, QStyledItemDelegate
 
 from .theme import theme_manager
 
@@ -29,6 +29,35 @@ except:
     ItemDataRole = Qt.ItemDataRole
     TextElideMode = Qt.TextElideMode
     QEventType = QEvent.Type
+
+def _key(name):
+    return getattr(getattr(Qt, 'Key', Qt), name)
+
+
+#: Keys that, in the list of choices, tick or untick the highlighted one
+_TOGGLE_KEYS = (_key('Key_Return'), _key('Key_Enter'), _key('Key_Space'))
+#: Keys that open the list of choices, when the combo box has the focus
+_OPEN_KEYS = _TOGGLE_KEYS + (_key('Key_Down'), _key('Key_Up'))
+
+
+class _PopupKeys(QObject):
+    r"""While the list of choices of a CheckableComboBox is open, Return and Space tick or untick the highlighted
+    choice, instead of closing the list"""
+
+    def __init__(self, combo):
+        super().__init__(combo)
+        self.combo = combo
+
+    def eventFilter(self, object, event):
+        if object == self.combo.view() and event.type() in (
+                QEventType.KeyPress, QEventType.KeyRelease, QEventType.ShortcutOverride) \
+                and event.key() in _TOGGLE_KEYS:
+            # (the ShortcutOverride that precedes the key press is where Qt first closes the list)
+            if event.type() == QEventType.KeyPress and not event.isAutoRepeat():
+                self.combo.toggle_item(self.combo.view().currentIndex().row())
+            return True  # Qt would close the list on the press, or the release, of Return
+        return False
+
 
 class CheckableComboBox(QComboBox):
     r"""
@@ -74,6 +103,13 @@ class CheckableComboBox(QComboBox):
 
         # Prevent popup from closing when clicking on an item
         self.view().viewport().installEventFilter(self)
+        # Keyboard use of the list of choices
+        self._popup_keys = _PopupKeys(self)
+
+    def toggle_item(self, row):
+        item = self.model().item(row)
+        if item is not None:
+            item.setCheckState(CheckState.Unchecked if item.checkState() == CheckState.Checked else CheckState.Checked)
 
     def resizeEvent(self, event):
         # Recompute text to elide as needed
@@ -83,6 +119,10 @@ class CheckableComboBox(QComboBox):
     def eventFilter(self, object, event):
 
         if object == self.lineEdit():
+            if event.type() == QEventType.KeyPress and event.key() in _OPEN_KEYS \
+                    and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
+                self.showPopup()  # as a click would; then the arrow keys move and Return or Space ticks
+                return True
             if event.type() == QEventType.MouseButtonRelease:
                 if self.closeOnLineEditClick:
                     self.hidePopup()
@@ -93,22 +133,20 @@ class CheckableComboBox(QComboBox):
 
         if object == self.view().viewport():
             if event.type() == QEventType.MouseButtonRelease:
-                index = self.view().indexAt(event.pos())
-                item = self.model().item(index.row())
-
-                if item.checkState() == CheckState.Checked:
-                    item.setCheckState(CheckState.Unchecked)
-                else:
-                    item.setCheckState(CheckState.Checked)
+                self.toggle_item(self.view().indexAt(event.pos()).row())
                 return True
         return False
 
     def showPopup(self):
         super().showPopup()
+        # Qt's own handling of Return in the list closes it, and would come before a filter installed on the
+        # list, so while the list is open the keys are caught earlier, at the application
+        QApplication.instance().installEventFilter(self._popup_keys)
         # When the popup is displayed, a click on the lineedit should close it
         self.closeOnLineEditClick = True
 
     def hidePopup(self):
+        QApplication.instance().removeEventFilter(self._popup_keys)
         super().hidePopup()
         # Used to prevent immediate reopening when clicking on the lineEdit
         self.startTimer(100)

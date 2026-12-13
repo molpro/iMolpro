@@ -48,3 +48,19 @@ def test_charge_spin_and_core_correlation_are_greyed_out_when_overridden(qtbot):
     pane.refresh()
     assert pane.charge_line.isEnabled() and pane.spin_line.isEnabled()
     assert pane.guided_combo_core_correlation.isEnabled()
+
+
+def test_tab_reaches_hamiltonian_and_quality_in_screen_order(qtbot):
+    parent = _Parent('geometry={o;h,o,1;h,o,1,h,104}\nbasis=cc-pvdz\n{rhf}\n')
+    qtbot.addWidget(parent)
+    pane = GuidedPane(parent)
+    qtbot.addWidget(pane)
+    pane.show()
+    chooser = pane.basis_and_hamiltonian_chooser
+    order = []
+    widget = pane.guided_combo_job_type
+    for _ in range(60):
+        order.append(widget)
+        widget = widget.nextInFocusChain()
+    assert order.index(pane.guided_combo_method) < order.index(chooser.combo_hamiltonian) \
+           < order.index(chooser.guided_combo_basis_quality) < order.index(pane.guided_combo_wave_fct_symm)

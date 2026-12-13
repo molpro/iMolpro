@@ -14,6 +14,8 @@ except ImportError:
         from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QHBoxLayout, QTableWidget, \
             QTableWidgetItem, QPushButton, QLabel, QHeaderView
 
+from .dialog_keys import bind, bind_action, keyboard_friendly
+
 logger = logging.getLogger(__name__)
 
 #: Integer-valued fields of a state group in the 'states' item of the molpro_input schema, with column headings
@@ -68,12 +70,10 @@ class ElectronicStatesDialog(QDialog):
 
         row_buttons = QHBoxLayout()
         add_button = QPushButton('Add')
-        add_button.setShortcut(QKeySequence('Ctrl+N'))
-        add_button.setToolTip('Ctrl+N')
+        bind(add_button, 'Ctrl+N')
         add_button.clicked.connect(lambda: self.add_row({}, select=True))
         remove_button = QPushButton('Remove')
-        remove_button.setShortcut(QKeySequence('Ctrl+D'))
-        remove_button.setToolTip('Remove the selected rows: Ctrl+D')
+        bind(remove_button, 'Ctrl+D', 'Remove the selected rows')
         remove_button.clicked.connect(self.remove_selected_rows)
         row_buttons.addWidget(add_button)
         row_buttons.addWidget(remove_button)
@@ -84,9 +84,7 @@ class ElectronicStatesDialog(QDialog):
         layout.addWidget(self.message)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        ok_button.setShortcut(QKeySequence('Ctrl+Return'))  # accept without leaving the keyboard
-        ok_button.setToolTip('Ctrl+Return')
+        keyboard_friendly(self, buttons)  # accept without leaving the keyboard
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

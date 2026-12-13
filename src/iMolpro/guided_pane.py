@@ -316,6 +316,29 @@ class GuidedPane(QWidget):
         # options_layout.addWidget(self.method_options_button,0,0)
         misc_layout.addLayout(options_layout)
         self.guided_layout.addStretch()
+        self._set_tab_order()
+
+    def _set_tab_order(self):
+        r"""Make Tab visit the controls in the order that they appear on the screen"""
+        chooser = self.basis_and_hamiltonian_chooser
+        ordered = [self.guided_combo_job_type, self.guided_combo_method, self.guided_combo_functional,
+                   self.guided_combo_gridacc, self.guided_combo_core_correlation, self.checkbox_df,
+                   chooser.combo_hamiltonian, chooser.guided_combo_basis_quality, chooser.basis_selector,
+                   self.charge_line, self.spin_line, self.guided_combo_wave_fct_symm,
+                   getattr(self, 'orbital_spaces_button', None), getattr(self, 'electronic_states_button', None),
+                   self.guided_orbitals_input, self.checkbox_virtual_orbitals, self.combo_properties,
+                   self.guided_combo_orientation, self.step_options_combo, self.thresholds_button,
+                   self.print_button]
+        chain = []
+        for widget in ordered:
+            if widget is None:
+                continue
+            # a composite control is visited by way of the focusable widgets inside it
+            parts = [widget] if widget.focusPolicy() != Qt.FocusPolicy.NoFocus else \
+                [w for w in widget.findChildren(QWidget) if w.focusPolicy() != Qt.FocusPolicy.NoFocus]
+            chain += parts
+        for first, second in zip(chain, chain[1:]):
+            QWidget.setTabOrder(first, second)
 
     @property
     def input_specification(self):
