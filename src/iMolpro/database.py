@@ -4,6 +4,7 @@ import pathlib
 import re
 
 from .settings import settings
+from .dialog_keys import keyboard_friendly
 import pubchempy
 from chemspipy import ChemSpider
 import tempfile
@@ -49,6 +50,7 @@ class DatabaseSearchDialog(QDialog):
         self.buttonbox = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.buttonbox.accepted.connect(self.accept)
         self.buttonbox.rejected.connect(self.reject)
+        keyboard_friendly(self, self.buttonbox)
         self.layout.addWidget(self.buttonbox)
 
 
@@ -101,6 +103,7 @@ class DatabaseFetchDialog(QDialog):
                     self.buttonbox = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
                     self.buttonbox.accepted.connect(self.accept)
                     self.buttonbox.rejected.connect(self.reject)
+                    keyboard_friendly(self, self.buttonbox)
                     self.layout.addWidget(self.buttonbox)
                     https_verify_pop()
                     return
@@ -138,6 +141,7 @@ class DatabaseFetchDialog(QDialog):
                 self.buttonbox = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
                 self.buttonbox.accepted.connect(self.accept)
                 self.buttonbox.rejected.connect(self.reject)
+                keyboard_friendly(self, self.buttonbox)
                 self.layout.addWidget(self.buttonbox)
                 https_verify_pop()
                 return

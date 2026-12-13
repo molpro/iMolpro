@@ -11,6 +11,7 @@ except ImportError:
         from PyQt5.QtWidgets import QDialog, QComboBox, QDialogButtonBox, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QGridLayout, QFormLayout, QMessageBox
 
 from .help import help_dialog
+from .dialog_keys import bind, bind_action, keyboard_friendly
 
 
 
@@ -35,6 +36,7 @@ def configure_backend(parent):
             self.button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
             self.button_box.accepted.connect(self.accept)
             self.button_box.rejected.connect(self.reject)
+            keyboard_friendly(self, self.button_box)
             self.layout = QVBoxLayout()
             run_text = QLabel(
                 'Current backend ' + self.backend + ' submission command:\n' + parent.project.backend_get(self.backend,
@@ -105,6 +107,12 @@ class BackendConfigurationEditor(QDialog):
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Help)
         self.buttons.accepted.connect(self.close)
         self.buttons.clicked.connect(self.clicked)
+        keyboard_friendly(self, self.buttons)
+        # choose, from the keyboard, a backend to edit or the kind of new one
+        self.edit_combo.setToolTip('Ctrl+E')
+        self.new_combo.setToolTip('Ctrl+N')
+        bind_action(self, 'Ctrl+E', lambda: (self.edit_combo.setFocus(), self.edit_combo.showPopup()))
+        bind_action(self, 'Ctrl+N', lambda: (self.new_combo.setFocus(), self.new_combo.showPopup()))
         self.layout.addWidget(self.buttons)
         self.setLayout(self.layout)
 
@@ -197,6 +205,8 @@ class BackendEditor(QDialog):
         self.buttons.accepted.connect(self.act)
         self.buttons.rejected.connect(self.close)
         self.buttons.clicked.connect(self.clicked)
+        keyboard_friendly(self, self.buttons)
+        bind(self.buttons.button(QDialogButtonBox.Discard), 'Ctrl+D', 'Delete this backend')
 
         layout.addWidget(self.buttons)
 

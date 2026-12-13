@@ -151,6 +151,16 @@ def main():
     )
 
     app = App(sys.argv)
+    # Let Tab reach every control (combo boxes, buttons, check boxes), not only text fields as macOS
+    # would by default, so that the whole interface can be driven from the keyboard
+    try:
+        from PySide6.QtCore import Qt as _Qt
+        app.styleHints().setTabFocusBehavior(_Qt.TabFocusBehavior.TabFocusAllControls)
+    except Exception:
+        logger.debug('could not set the tab focus behaviour', exc_info=True)
+    from .dialog_keys import ComboBoxReturnOpens
+    app._combo_box_return_opens = ComboBoxReturnOpens(app)
+    app.installEventFilter(app._combo_box_return_opens)
 
     # QT_LOGGING_RULES above cannot actually suppress the
     # QWindowsWindow::setGeometry warning: qCWarning-level messages are
