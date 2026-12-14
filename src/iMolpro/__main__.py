@@ -5,6 +5,19 @@ import sys
 
 from ._paths import app_root
 
+# The frozen Windows app is started from a console window, which is only freed in main(), once the (large) Qt and
+# VTK imports below have been done. On the first start after installation those can take a long time, since Windows
+# has to scan every newly installed file, so tell the user that this is expected. This is printed before anything
+# else is imported. After the first start the files are cached and the console is gone in a few seconds.
+if hasattr(sys, '_MEIPASS') and platform.uname().system == 'Windows':
+    try:
+        print('Starting iMolpro...\n\n'
+              'The first start after installation can take a minute or more, while Windows checks the newly\n'
+              'installed files. This is expected, and later starts are much faster.\n\n'
+              'Please wait: this window will close, and the iMolpro window will appear.', flush=True)
+    except Exception:  # no usable console, so nobody to tell
+        pass
+
 # This must run before importing any iMolpro submodule that transitively
 # imports pymolpro/pysjef (.Chooser, .ProjectWindow, .WindowManager below):
 # the compiled sjef library appears to resolve/cache PATH-dependent state
