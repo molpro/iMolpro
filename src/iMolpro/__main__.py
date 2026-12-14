@@ -2,6 +2,9 @@ import pathlib
 import os
 import platform
 import sys
+import time
+
+_START = time.perf_counter()  # for the timings of the start-up phases, logged in main()
 
 from ._paths import app_root
 
@@ -74,6 +77,8 @@ import logging
 from .utilities import writable_directory
 from .settings import settings
 
+_IMPORTED = time.perf_counter()
+
 
 def main():
     class App(QApplication):
@@ -108,6 +113,11 @@ def main():
                             format='%(asctime)s %(levelname)-8s %(name)s %(funcName)s() %(pathname)s:%(lineno)d %(message)s',
                             datefmt='%Y-%m-%d %H:%M:%S')
     logger.debug('iMolpro starting...')
+
+    def phase(name):
+        logger.info(f'start-up: {name} at {time.perf_counter() - _START:.1f} s since the start of __main__')
+
+    logger.info(f'start-up: imports took {_IMPORTED - _START:.1f} s')
     logger.debug(f'PATH={os.environ.get("PATH", "")}')
 
     if platform.uname().system == 'Linux':
@@ -163,7 +173,9 @@ def main():
         if existing_qt_logging_rules else qpa_window_suppression
     )
 
+    phase('before QApplication')
     app = App(sys.argv)
+    phase('QApplication created')
     # Let Tab reach every control (combo boxes, buttons, check boxes), not only text fields as macOS
     # would by default, so that the whole interface can be driven from the keyboard
     try:
@@ -203,15 +215,18 @@ def main():
         font.setPointSize(7)
         app.setFont(font)
 
+    phase('theme applied')
     window_manager = WindowManager()
     chooser = Chooser(window_manager)
     chooser.quitButton.clicked.connect(app.quit)
     window_manager.set_empty_action(chooser.activate)
     window_manager.set_full_action(chooser.hide)
 
+    phase('chooser built')
     for arg in sys.argv[1:]:
         window_manager.register(ProjectWindow(arg, window_manager))
 
+    phase('entering the event loop')
     app.exec()
     logger.debug('... iMolpro stopping')
 
