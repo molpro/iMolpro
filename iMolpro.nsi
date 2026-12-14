@@ -102,6 +102,15 @@ Section "Program files (Required)"
   ;!delfile "${APP}"
 SectionEnd
 
+; Read every installed file once, so that Windows (and any antivirus software) scans them now, while the installer
+; is showing its progress, and not during the first start of iMolpro, which otherwise takes a long time with only a
+; console window on the screen. Failure is harmless: the files are then just scanned later.
+Section -WarmUp
+  DetailPrint "Checking the installed files, which makes the first start of iMolpro faster..."
+  nsExec::Exec 'cmd.exe /c "for /r "$InstDir\_internal" %f in (*) do @type "%f" >nul 2>&1"'
+  Pop $0
+SectionEnd
+
 Section "Start Menu shortcut"
   CreateShortcut /NoWorkingDir "$SMPrograms\${NAME}.lnk" "$InstDir\iMolpro.exe"
 SectionEnd
