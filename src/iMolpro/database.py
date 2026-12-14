@@ -93,8 +93,17 @@ class DatabaseFetchDialog(QDialog):
                 cs = ChemSpider(settings['CHEMSPIDER_API_KEY'])
                 self.database = 'ChemSpider'
                 self.compounds = cs.search(query)
-                self.layout.addWidget(
-                    QLabel('ChemSpider found ' + matches(len(self.compounds)) + ' for ' + query))
+                chemspider_error = self.compounds.exception  # chemspipy stores, rather than raises, search errors
+                if chemspider_error is not None:
+                    logger.warning('ChemSpider search failed: ' + str(chemspider_error))
+                    self.layout.addWidget(QLabel(
+                        'ChemSpider search failed: ' + str(chemspider_error) +
+                        '\nIf this is a 403/Forbidden error, your ChemSpider API key may be invalid or expired: '
+                        'get a new one from https://developer.rsc.org/ and set CHEMSPIDER_API_KEY in Settings.'))
+                    self.compounds = []
+                else:
+                    self.layout.addWidget(
+                        QLabel('ChemSpider found ' + matches(len(self.compounds)) + ' for ' + query))
                 if self.compounds:
                     self.chooser = QComboBox()
                     self.chooser.addItems(
