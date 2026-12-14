@@ -22,7 +22,7 @@ def settings_edit(parent=None, callbacks=None):
         callbacks = {}
     hide = ['project_window_width', 'project_window_height']
     visible_settings = {k: settings[k] for k in settings if k not in hide}
-    available_options = ['CHEMSPIDER_API_KEY', 'experimental']
+    available_options = ['CHEMSPIDER_API_KEY', 'experimental', 'notify_when_job_ends']
     available_options += [k for k in settings.defaults if k not in visible_settings and k not in available_options]
     box = OptionsDialog(visible_settings, available_options, title='Settings', parent=parent)
     result = box.exec()

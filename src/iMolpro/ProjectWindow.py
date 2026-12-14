@@ -63,6 +63,7 @@ from .theme import apply_theme
 from .vtk_molecule_widget import MoleculeScene
 
 from .status_bar import StatusBar
+from .job_state import JobNotifier, ACTIVE, notifications_enabled
 from .output_tabs import MyTabWidget, OutputTabWidget
 from .guided_pane import GuidedPane
 from .project_window_menu import setup_project_window_menubar
@@ -262,6 +263,9 @@ class ProjectWindow(QMainWindow):
         self.timer_output_tabs.timeout.connect(self.output_tabs.refresh)
         self.timer_output_tabs.timeout.connect(self.update_view_menu_actions)
         self.timer_output_tabs.start(1000)
+        self.job_notifier = JobNotifier()
+        self.statusBar.status_changed.connect(self.job_status_changed)
+        self.statusBar.forget_status()  # so that the status of the run that is open is also reported
         splitter.addWidget(self.output_tabs)
         splitter.setStretchFactor(1, 2147483647)
 
@@ -294,6 +298,7 @@ class ProjectWindow(QMainWindow):
         # reads self.input_specification directly (see the comment in adopt_structure_file()).
         guided, input_specification = self._parse_input_text(self.input_pane.toPlainText())
         self._apply_parsed_input(guided, input_specification, self._input_parse_generation)
+        self.input_pane.clear_history()  # so that undo can't take the input back to before it was first set up
         self.input_tabs.setCurrentIndex(1 if guided else 0)
         self.initialised_from_input = True
         self.guided_action.setChecked(self.input_tabs.currentIndex() == 1)
@@ -367,7 +372,7 @@ class ProjectWindow(QMainWindow):
         external_command_paths = []
         if 'PATH' in os.environ:
             external_command_paths += os.environ['PATH'].split(':')
-        # TODO paths for Windows
+
         external_command_paths += [
             '/Applications/Avogadro.app/Contents/MacOS',
             '/Applications/Avogadro2.app/Contents/MacOS',
@@ -539,6 +544,16 @@ class ProjectWindow(QMainWindow):
 
         self.thread_executor.submit(submit_job)
         return True
+
+    def job_status_changed(self, old: str, new: str):
+        r"""A failed job is shown at its first error, and a job that has ended while this window was not being looked at
+        is notified."""
+        if new == 'failed':
+            self.output_tabs.show_first_error()
+        if old in ACTIVE and new in ('completed', 'failed') and notifications_enabled():
+            name = pathlib.Path(self.project.name).stem
+            self.job_notifier.notify(self, 'iMolpro', f'{name} has {"failed" if new == "failed" else "finished"}',
+                                     failed=new == 'failed')
 
     def _run_submitted(self, error):
         self.run_button.setEnabled(True)
