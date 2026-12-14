@@ -84,3 +84,27 @@ def test_tab_reaches_density_fitting_checkbox_after_orientation(qtbot):
     assert pane.checkbox_df.isEnabled()
     assert reachable.index(pane.guided_combo_orientation) + 1 == reachable.index(pane.checkbox_df)
     assert reachable.index(pane.checkbox_df) < reachable.index(pane.step_options_combo)
+
+
+def test_step_options_edit_tolerates_step_missing_from_registry(qtbot, monkeypatch):
+    """TDDFT is not in the Molpro procedures registry, but its existing options must still be editable."""
+    import iMolpro.guided_pane as guided_pane
+    seen = {}
+
+    class _Dialog:
+        def __init__(self, existing, available, **kwargs):
+            seen['existing'], seen['available'] = existing, available
+
+        def exec(self):
+            return None
+
+    monkeypatch.setattr(guided_pane, 'OptionsDialog', _Dialog)
+    monkeypatch.setattr(guided_pane.pymolpro, 'procedures_registry', lambda: {})
+    parent = _Parent('geometry={o;h,o,1;h,o,1,h,104}\nbasis=cc-pvdz\n{rks,lda}\n{tddft,gradvec=1}\n')
+    qtbot.addWidget(parent)
+    pane = GuidedPane(parent)
+    qtbot.addWidget(pane)
+    pane.refresh()
+    assert pane.step_options_combo.itemText(2) == 'TDDFT'
+    pane.step_options_edit(1)
+    assert seen == {'existing': {'gradvec': '1'}, 'available': {}}

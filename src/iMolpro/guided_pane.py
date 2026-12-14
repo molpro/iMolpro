@@ -619,9 +619,10 @@ class GuidedPane(QWidget):
         step_ = self.parent.input_specification.job_steps[step]
         method_ = step_.command.upper()
         available_options = {}
-        for option in list(
-                pymolpro.procedures_registry()[re.sub('^HF', 'RHF', method_.replace('FREQUENCIES', 'FREQ'))][
-                    'options']):
+        # a step that is not in the Molpro registry (tddft, for example) still has its existing options editable
+        registered = pymolpro.procedures_registry().get(
+            re.sub('^HF', 'RHF', method_.replace('FREQUENCIES', 'FREQ')), {})
+        for option in list(registered.get('options', [])):
             available_options[re.sub('.*:', '', option.split('=')[0])] = (option.split('=') + [''])[1]
         title = 'Options for step ' + str(step + 1) + ' (' + method_ + ')'
         existing_options = {o.split('=')[0]: o.split('=')[1] if len(o.split('=')) > 1 else '' for o in step_.options}
