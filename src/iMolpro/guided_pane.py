@@ -366,9 +366,12 @@ class GuidedPane(QWidget):
         if self.input_specification is not None:
             if self.input_specification.method is None:
                 self.input_specification.method = 'rhf'
-            method_index = self.guided_combo_method.findText(
-                re.sub('^df-', '', self.input_specification.method, flags=re.IGNORECASE).upper(),
-                MatchFlag.MatchFixedString)
+            method_name = re.sub('^df-', '', self.input_specification.method, flags=re.IGNORECASE).upper()
+            method_index = self.guided_combo_method.findText(method_name, MatchFlag.MatchFixedString)
+            if method_index < 0:
+                # a method that the Molpro registry does not list as a program, such as tddft, still has to be shown
+                self.guided_combo_method.addItem(method_name)
+                method_index = self.guided_combo_method.findText(method_name, MatchFlag.MatchFixedString)
             self.guided_combo_method.setCurrentIndex(method_index)
             if re.match('[ru]ks', self.input_specification.method, flags=re.IGNORECASE):
                 self.method_row.ensure_not(['Core Correlation'])
