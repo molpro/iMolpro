@@ -11,3 +11,11 @@ iMolpro presents the current working input in its left hand pane, and on the rig
 - `Runs / Adopt input from Run...` takes the input file from a previous Run as the current working input, overwriting the existing file.
 
 
+
+### Following a job
+The status line under the input says whether the run being shown is `queued`, `running`, `finished`, `stopped` or `FAILED` (in red). When a job fails, the `output` tab is shown with the first error in it highlighted, so there is no need to search the text.
+
+If a job that was running or queued finishes or fails while iMolpro's window is not the one in use, iMolpro asks for your attention: the Dock icon bounces on macOS, and the taskbar button flashes on Windows and most Linux desktops. Where the desktop supports it, a notification is also shown. Set `notify_when_job_ends` to `0` in `Edit / Settings` (`iMolpro / Preferences` on MacOS) to turn this off.
+
+### Undoing changes to the input
+`Edit / Undo` and `Edit / Redo` step through every change to the input as many times as needed, whether made by typing, in the guided pane, or by importing a structure or converting it to a Z-matrix.

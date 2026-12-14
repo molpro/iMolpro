@@ -3,17 +3,17 @@ import os
 
 try:
     from PySide6.QtCore import QTimer, Qt
-    from PySide6.QtWidgets import QMainWindow, QApplication, QTabWidget, QWidget, QLabel, QVBoxLayout
-    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QMainWindow, QApplication, QTabWidget, QWidget, QLabel, QVBoxLayout, QTextEdit
+    from PySide6.QtGui import QFont, QColor, QTextCursor, QTextFormat
 except ImportError:
     try:
         from PyQt6.QtCore import QTimer, Qt
-        from PyQt6.QtWidgets import QMainWindow, QApplication, QTabWidget, QWidget, QLabel, QVBoxLayout
-        from PyQt6.QtGui import QFont
+        from PyQt6.QtWidgets import QMainWindow, QApplication, QTabWidget, QWidget, QLabel, QVBoxLayout, QTextEdit
+        from PyQt6.QtGui import QFont, QColor, QTextCursor, QTextFormat
     except ImportError:
         from PyQt5.QtCore import QTimer, Qt
-        from PyQt5.QtWidgets import QMainWindow, QApplication, QTabWidget, QWidget, QLabel, QVBoxLayout
-        from PyQt5.QtGui import QFont
+        from PyQt5.QtWidgets import QMainWindow, QApplication, QTabWidget, QWidget, QLabel, QVBoxLayout, QTextEdit
+        from PyQt5.QtGui import QFont, QColor, QTextCursor, QTextFormat
 
 try:
     South = QTabWidget.TabPosition.South
@@ -21,6 +21,7 @@ except:
     South = QTabWidget.South
 
 from .draggabletabwidget import DraggableTabWidget
+from .job_state import first_error
 from .project import milestone_jobstep_count, is_intermediate_optimisation_node, SLURM_OUTPUT_SUFFIX
 from .utilities import ViewFile, atoms_from_xyz
 from .vtk_molecule_widget import MoleculeDisplay, orbital_key
@@ -33,6 +34,7 @@ class ViewProjectOutput(ViewFile):
         self.project = project
         self.suffix = suffix
         self.instance = instance
+        self._error_shown = False  # whether the first error is highlighted
         minimum_point_size = point_size - 2
         # print('ViewProjectOutput',suffix,self.instance,self.project.filename(suffix,run=self.instance))
         self.character_width = width
@@ -54,6 +56,43 @@ class ViewProjectOutput(ViewFile):
                 self.reset(latest_filename)
         except:
             pass
+
+    def refresh(self):
+        modtime = self.modtime
+        super().refresh()
+        if self._error_shown and self.modtime != modtime:
+            self._highlight_error()  # the text has been loaded again
+
+    def show_first_error(self):
+        r"""Scroll to the first error in the output, and highlight it.
+
+        :return: True if there is an error, False if there is none, or None if the output has not been loaded yet."""
+        if not self.toPlainText().strip():
+            return None
+        self._error_shown = self._highlight_error(scroll=True)
+        return self._error_shown
+
+    def _highlight_error(self, scroll=False) -> bool:
+        found = first_error(self.toPlainText())
+        if found is None:
+            self.setExtraSelections([])
+            return False
+        first, last = found
+        cursor = QTextCursor(self.document().findBlockByNumber(first))
+        cursor.movePosition(QTextCursor.StartOfBlock)
+        end = QTextCursor(self.document().findBlockByNumber(last))
+        end.movePosition(QTextCursor.EndOfBlock)
+        cursor.setPosition(end.position(), QTextCursor.KeepAnchor)
+        selection = QTextEdit.ExtraSelection()
+        selection.cursor = cursor
+        selection.format.setBackground(QColor(220, 60, 50, 90))  # translucent, so the text can be read in either theme
+        selection.format.setProperty(QTextFormat.FullWidthSelection, True)
+        self.setExtraSelections([selection])
+        if scroll:
+            at_start = QTextCursor(self.document().findBlockByNumber(first))
+            self.setTextCursor(at_start)
+            self.centerCursor()
+        return True
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -196,6 +235,7 @@ class OutputTabWidget(MyTabWidget):
         self._structure_source = None  # what the structure tab shows: 'output' or 'input'
         self._input_stale = False  # whether the input geometry differs from the one the output was computed from
         self._milestone_steps = 0  # optimisations etc in the output, see project.MILESTONE_COMMANDS
+        self._error_pending = False  # whether to show the first error in the output, as soon as it can be found
         self.suffixes = {'inp', 'out', }
         self.refresh()
 
@@ -206,6 +246,26 @@ class OutputTabWidget(MyTabWidget):
 
     def del_suffix(self, suffix):
         self.suffixes.remove(suffix)
+
+    def show_first_error(self):
+        r"""Show the output text at the first error in it, taking the focus from the structure, as soon as the output
+        can be read. If it contains no error, nothing changes."""
+        self._error_pending = True
+        self._try_show_error()
+
+    def _try_show_error(self):
+        index = self.indexOfTab(self.label('out'))
+        if index == -1:
+            return
+        widget = self.widget(index)
+        shown = widget.show_first_error() if hasattr(widget, 'show_first_error') else False
+        if shown is None:
+            return  # not loaded yet, try again at the next refresh
+        self._error_pending = False
+        if shown:
+            self._focus_pending = False  # an error matters more than which structure to show
+            self._out_focused = False
+            self.setCurrentIndex(index)
 
     def refresh(self):
         # Keep the Runs menus in step with the project's run directories. (This is the only
@@ -400,6 +460,8 @@ class OutputTabWidget(MyTabWidget):
 
         if self._focus_pending:
             self._choose_focus()
+        if self._error_pending:
+            self._try_show_error()
 
     #: The tab showing the molecular structure: the input geometry or, once there is output, the result
     STRUCTURE_TAB = 'structure'

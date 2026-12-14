@@ -158,9 +158,11 @@ def main():
         app.styleHints().setTabFocusBehavior(_Qt.TabFocusBehavior.TabFocusAllControls)
     except Exception:
         logger.debug('could not set the tab focus behaviour', exc_info=True)
-    from .dialog_keys import ComboBoxReturnOpens
+    from .dialog_keys import ComboBoxReturnOpens, UndoRouting
     app._combo_box_return_opens = ComboBoxReturnOpens(app)
     app.installEventFilter(app._combo_box_return_opens)
+    app._undo_routing = UndoRouting(app)
+    app.installEventFilter(app._undo_routing)
 
     # QT_LOGGING_RULES above cannot actually suppress the
     # QWindowsWindow::setGeometry warning: qCWarning-level messages are

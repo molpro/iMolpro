@@ -39,3 +39,45 @@ def test_content(qtbot, tmpdir):
         editor.sync()
         assert editor.toPlainText() == ensure_trailing_newline(replacement_text)
         assert os.path.getmtime(test_file) == file_written_time # editor should not have written unnecessarily
+
+
+def test_undo_redo_across_replacements(qtbot, tmpdir):
+    """Replacing the text, as the guided pane and structure import do, is a step that can be undone and redone."""
+    test_file = tmpdir / 'test-undo.txt'
+    test_file.write('start\n')
+    editor = EditFile(test_file)
+    qtbot.addWidget(editor)
+    assert not editor.document().isUndoAvailable()  # nothing to undo straight after loading
+    versions = ['one\n', 'two\n', 'three\nlines\n']
+    for text in versions:
+        editor.setPlainText(text)
+    editor.insertPlainText('typed ')
+    assert editor.document().isUndoAvailable()
+    typed = editor.toPlainText()
+    for expected in ['three\nlines\n', 'two\n', 'one\n', 'start\n']:
+        editor.undo()
+        assert editor.toPlainText() == expected
+    assert not editor.document().isUndoAvailable()
+    for expected in ['one\n', 'two\n', 'three\nlines\n']:
+        editor.redo()
+        assert editor.toPlainText() == expected
+    editor.redo()
+    assert editor.toPlainText() == typed
+    assert not editor.document().isRedoAvailable()
+
+
+def test_undo_survives_sync_and_keeps_file_in_step(qtbot, tmpdir):
+    test_file = tmpdir / 'test-undo-sync.txt'
+    test_file.write('start\n')
+    editor = EditFile(test_file)
+    qtbot.addWidget(editor)
+    editor.setPlainText('no trailing newline')  # sync() adds one, without making a separate undo step
+    editor.sync()
+    assert editor.toPlainText() == 'no trailing newline\n'
+    editor.setPlainText('second\n')
+    editor.undo()
+    assert editor.toPlainText() == 'no trailing newline\n'
+    editor.undo()
+    assert editor.toPlainText() == 'start\n'
+    editor.sync()
+    assert test_file.read() == 'start\n'  # an undo reaches the file too

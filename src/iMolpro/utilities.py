@@ -28,22 +28,27 @@ from .cube_data import CubeData
 
 try:
     from PySide6.QtCore import QTimer, QPoint, QCoreApplication, Qt, QEvent
-    from PySide6.QtGui import QFont, QFontDatabase, QTextCursor, QCursor, QKeyEvent
+    from PySide6.QtGui import QFont, QFontDatabase, QTextCursor, QCursor, QKeyEvent, QKeySequence
     from PySide6.QtWidgets import QPlainTextEdit, QMessageBox, QLabel, QMainWindow
 except ImportError:
     try:
         from PyQt6.QtCore import QTimer, QPoint, QCoreApplication, Qt, QEvent
-        from PyQt6.QtGui import QFont, QFontDatabase, QTextCursor, QCursor, QKeyEvent
+        from PyQt6.QtGui import QFont, QFontDatabase, QTextCursor, QCursor, QKeyEvent, QKeySequence
         from PyQt6.QtWidgets import QPlainTextEdit, QMessageBox, QLabel, QMainWindow
     except ImportError:
         from PyQt5.QtCore import QTimer, QPoint, QCoreApplication, Qt, QEvent
-        from PyQt5.QtGui import QFont, QFontDatabase, QTextCursor, QCursor, QKeyEvent
+        from PyQt5.QtGui import QFont, QFontDatabase, QTextCursor, QCursor, QKeyEvent, QKeySequence
         from PyQt5.QtWidgets import QPlainTextEdit, QMessageBox, QLabel, QMainWindow
 
 try:
     FixedFont = QFontDatabase.FixedFont
 except:
     FixedFont = QFontDatabase.SystemFont.FixedFont
+
+try:
+    _STANDARD_KEY = QKeySequence.StandardKey
+except AttributeError:
+    _STANDARD_KEY = QKeySequence
 
 try:
     Key = Qt.Key
@@ -112,6 +117,10 @@ class QVimPlainTextEdit(QPlainTextEdit):
 
     def keyPressEvent(self, e):
         # print('key', e.key(), self.vimMode, Key.Key_Enter, Key.Key_Return)
+        if not self.searching and (e.matches(_STANDARD_KEY.Undo) or e.matches(_STANDARD_KEY.Redo)):
+            # The platform's Undo and Redo keys, which are not Vim commands and so would be lost in normal mode
+            self.undo() if e.matches(_STANDARD_KEY.Undo) else self.redo()
+            return
         if not self.replaying:
             self._dotRecordBefore(e)
         if self.searching:
@@ -771,6 +780,7 @@ class EditFile(QVimPlainTextEdit):
         f.setPointSize(12)
         self.setFont(f)
         self.sync()
+        self.clear_history()
 
         self.flushTimer = QTimer()
         self.flushTimer.timeout.connect(self.sync)
@@ -780,7 +790,7 @@ class EditFile(QVimPlainTextEdit):
         with open(self.filename, 'r') as f:
             self.savedText = f.read()
         if not self.savedText or self.savedText[-1] != '\n': self.savedText += '\n'
-        super().setPlainText(self.savedText)
+        self.replace_text(self.savedText)
         self.fileTime = os.path.getmtime(self.filename)
 
     def sync(self):
@@ -793,18 +803,39 @@ class EditFile(QVimPlainTextEdit):
         current = self.toPlainText()
         if not current or current[-1] != '\n':
             current += '\n'
-            cursor = self.textCursor()
-            super().setPlainText(current)
-            self.setTextCursor(cursor)
-            self.moveCursor(QTextCursor.Left)
+            # Appended as part of the preceding edit, so it is not a separate step in the undo history
+            end = QTextCursor(self.document())
+            end.joinPreviousEditBlock()
+            end.movePosition(QTextCursor.End)
+            end.insertText('\n')
+            end.endEditBlock()
         if current != self.savedText:
             with open(self.filename, 'w') as f:
                 f.write(current)
             self.savedText = current
             self.fileTime = os.path.getmtime(self.filename)
 
+    def replace_text(self, text: str):
+        r"""Replace the whole text as a single edit that can be undone and redone, unlike QPlainTextEdit.setPlainText(),
+        which discards the undo history. The user's cursor stays where it was, as far as the new text allows."""
+        if text == self.toPlainText():
+            return
+        position = self.textCursor().position()
+        cursor = QTextCursor(self.document())
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.Document)
+        cursor.insertText(text)
+        cursor.endEditBlock()
+        restored = self.textCursor()
+        restored.setPosition(min(position, max(self.document().characterCount() - 1, 0)))
+        self.setTextCursor(restored)
+
+    def clear_history(self):
+        r"""Forget what can be undone or redone, eg once the text has been set up for the first time."""
+        self.document().clearUndoRedoStacks()
+
     def setPlainText(self, text):
-        super().setPlainText(text)
+        self.replace_text(text)
         self.sync()
 
 

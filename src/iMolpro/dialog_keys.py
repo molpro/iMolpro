@@ -15,16 +15,16 @@ import logging
 try:
     from PySide6.QtCore import QEvent, QObject, Qt
     from PySide6.QtGui import QKeySequence, QShortcut
-    from PySide6.QtWidgets import QDialogButtonBox, QComboBox
+    from PySide6.QtWidgets import QDialogButtonBox, QComboBox, QLineEdit, QWidget, QAbstractSpinBox
 except ImportError:
     try:
         from PyQt6.QtCore import QEvent, QObject, Qt
         from PyQt6.QtGui import QKeySequence, QShortcut
-        from PyQt6.QtWidgets import QDialogButtonBox, QComboBox
+        from PyQt6.QtWidgets import QDialogButtonBox, QComboBox, QLineEdit, QWidget, QAbstractSpinBox
     except ImportError:
         from PyQt5.QtCore import QEvent, QObject, Qt
         from PyQt5.QtGui import QKeySequence
-        from PyQt5.QtWidgets import QDialogButtonBox, QComboBox, QShortcut
+        from PyQt5.QtWidgets import QDialogButtonBox, QComboBox, QLineEdit, QWidget, QAbstractSpinBox, QShortcut
 
 try:
     _Ok, _Help = QDialogButtonBox.StandardButton.Ok, QDialogButtonBox.StandardButton.Help
@@ -111,3 +111,45 @@ class ComboBoxReturnOpens(QObject):
                     combo.activated.emit(row)
                 return True
         return False
+
+
+class UndoRouting(QObject):
+    r"""Application event filter that lets Undo and Redo (Ctrl+Z, Shift+Ctrl+Z) reach the input of a project window from
+    anywhere in it.
+
+    A line edit, including those inside spin boxes and editable combo boxes, claims these keys for its own history, so
+    when it has nothing to undo or redo the keys would do nothing at all, instead of reaching the Edit menu's Undo and Redo,
+    which act on the input. A line edit that has something to undo keeps the keys."""
+
+    @staticmethod
+    def _standard_key(name):
+        try:
+            return getattr(QKeySequence.StandardKey, name)
+        except AttributeError:
+            return getattr(QKeySequence, name)
+
+    @staticmethod
+    def _line_edit(obj):
+        r"""The line edit that obj is, or that obj passes shortcut overrides on to, if any."""
+        if isinstance(obj, QLineEdit):
+            return obj
+        if isinstance(obj, (QAbstractSpinBox, QComboBox)):  # these ask their line edit directly, bypassing this filter
+            return obj.lineEdit()
+        return None
+
+    def eventFilter(self, obj, event):
+        if event.type() != QEvent.Type.ShortcutOverride:
+            return False
+        line_edit = self._line_edit(obj)
+        if line_edit is None:
+            return False
+        undo = event.matches(self._standard_key('Undo'))
+        if not undo and not event.matches(self._standard_key('Redo')):
+            return False
+        if line_edit.isUndoAvailable() if undo else line_edit.isRedoAvailable():
+            return False
+        # QWidget.window() rather than obj.window(): some of our widgets have a window attribute
+        if not hasattr(QWidget.window(obj), 'input_pane'):
+            return False
+        event.ignore()  # not claimed by the line edit, so the menu action's shortcut applies
+        return True
