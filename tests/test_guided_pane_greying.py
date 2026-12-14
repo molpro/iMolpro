@@ -108,3 +108,17 @@ def test_step_options_edit_tolerates_step_missing_from_registry(qtbot, monkeypat
     assert pane.step_options_combo.itemText(2) == 'TDDFT'
     pane.step_options_edit(1)
     assert seen == {'existing': {'gradvec': '1'}, 'available': {}}
+
+
+def test_method_missing_from_registry_is_still_shown(qtbot):
+    """After switching to an optimisation, the tddft method must not leave the Method box blank."""
+    parent = _Parent('geometry={o;h,o,1;h,o,1,h,104}\nbasis=cc-pvdz\n{rks,lda}\n{tddft,gradvec=1}\n')
+    qtbot.addWidget(parent)
+    pane = GuidedPane(parent)
+    qtbot.addWidget(pane)
+    pane.refresh()
+    assert pane.guided_combo_method.currentText() == 'TDDFT'
+    assert parent.input_specification.method == 'tddft'
+    pane.refresh()
+    assert pane.guided_combo_method.currentText() == 'TDDFT'
+    assert pane.guided_combo_method.findText('TDDFT') == pane.guided_combo_method.currentIndex()
