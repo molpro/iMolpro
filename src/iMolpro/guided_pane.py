@@ -366,14 +366,14 @@ class GuidedPane(QWidget):
         if self.input_specification is not None:
             if self.input_specification.method is None:
                 self.input_specification.method = 'rhf'
-            method_name = re.sub('^df-', '', self.input_specification.method, flags=re.IGNORECASE).upper()
+            method_name = re.sub('^df-', '', self.shown_method, flags=re.IGNORECASE).upper()
             method_index = self.guided_combo_method.findText(method_name, MatchFlag.MatchFixedString)
             if method_index < 0:
                 # a method that the Molpro registry does not list as a program, such as tddft, still has to be shown
                 self.guided_combo_method.addItem(method_name)
                 method_index = self.guided_combo_method.findText(method_name, MatchFlag.MatchFixedString)
             self.guided_combo_method.setCurrentIndex(method_index)
-            if re.match('[ru]ks', self.input_specification.method, flags=re.IGNORECASE):
+            if re.match('[ru]ks', self.shown_method, flags=re.IGNORECASE):
                 self.method_row.ensure_not(['Core Correlation'])
                 self.method_row.ensure({'Functional': self.guided_combo_functional,
                                         'Grid accuracy': self.guided_combo_gridacc, })
@@ -383,7 +383,7 @@ class GuidedPane(QWidget):
                     self.input_specification.density_functional, MatchFlag.MatchFixedString))
                 self.guided_combo_gridacc.setCurrentIndex(max(0, self.guided_combo_gridacc.findText(
                     self.input_specification.gridacc, MatchFlag.MatchFixedString)))
-            elif re.match('[ru]hf', self.input_specification.method):
+            elif re.match('[ru]hf', self.shown_method):
                 self.method_row.ensure_not(['Functional', 'Grid accuracy'])
                 self.method_row.ensure_not(['Core Correlation'])
             else:
@@ -402,7 +402,7 @@ class GuidedPane(QWidget):
                                           step.command.lower() != self.input_specification.procname.lower()])
         self.step_options_combo.setCurrentIndex(0)
         try:
-            registry_df = pymolpro.procedures_registry()[self.input_specification.method.upper()][
+            registry_df = pymolpro.procedures_registry()[self.shown_method.upper()][
                 'DF']  # TODO do something about negative sign in registry
             bit_pattern = '0000' + bin(abs(registry_df)).replace('b', '0') if registry_df is not None else '0000'
             # print(registry_df, bin(registry_df),bit_pattern)
@@ -475,6 +475,16 @@ class GuidedPane(QWidget):
     # def orbital_put_command(self):
     #     return 'put,molden,' + os.path.basename(os.path.splitext(self.project.filename(run=-1))[0]) + '.molden'
 
+    @property
+    def shown_method(self):
+        """The method as the pane presents it. A tddft step is a response calculation on the Kohn-Sham step before it,
+        so the method shown is that step's, for example RKS; the tddft step and its options stay in the input."""
+        method = self.input_specification.method
+        steps = self.input_specification.get('method')
+        if method and method.lower() == 'tddft' and isinstance(steps, list) and len(steps) > 1:
+            return re.split(r'[,;\n]', steps[-2].strip().lstrip('{'))[0].strip()
+        return method
+
     def input_specification_change(self, key, value):
         if key == 'orientation' and value == '':
             if 'orientation' in self.input_specification:
@@ -486,6 +496,8 @@ class GuidedPane(QWidget):
                 key in self.input_specification and str(self.input_specification[key]).lower() == str(value).lower()):
             return
         if key == 'method':
+            if self.shown_method and value.lower() == self.shown_method.lower():
+                return  # what is shown is not a change, and must not replace a tddft step
             self.input_specification.method = value
             if 'ks' in value.lower():
                 self.input_specification.density_functional = self.input_specification.density_functional
@@ -542,7 +554,7 @@ class GuidedPane(QWidget):
         only with density fitting."""
         if not hasattr(self, 'electronic_states_button'):
             return
-        method = re.sub('^df-', '', self.input_specification.method or '', flags=re.IGNORECASE).lower()
+        method = re.sub('^df-', '', self.shown_method or '', flags=re.IGNORECASE).lower()
         self.electronic_states_button.setVisible(
             method in ('rks', 'uks', 'ccsd', 'mcscf', 'mrci', 'nevpt2', 'caspt2')
             or (method == 'cc2' and bool(self.input_specification.get('density_fitting'))))
@@ -552,7 +564,7 @@ class GuidedPane(QWidget):
         point_group = self.parent.initial_point_group()
         dialog = OrbitalSpacesDialog(self.input_specification.get('spaces'),
                                      n_symmetries=molpro_input.number_of_symmetries(point_group), parent=self,
-                                     method=self.input_specification.method)
+                                     method=self.shown_method)
         if dialog.exec():
             spaces = dialog.spaces()
             if spaces:
