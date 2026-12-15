@@ -9,6 +9,7 @@ import time
 
 from pymolpro.elements import periodic_table
 
+from . import registry_warmup
 from .project import Project, Structure, with_sidecar_files
 
 try:
@@ -109,6 +110,7 @@ class ProjectWindow(QMainWindow):
                 self.window_manager.set_cli_action_owner(menubar)
 
     def __init__(self, filename, window_manager, latency=1000, **kwargs):
+        registry_warmup.wait()  # the registries are read in the background from start-up
         # print('ProjectWindow.__init__ entered')
         logger.debug('Initializing ProjectWindow with filename {}'.format(filename))
         super().__init__(None)

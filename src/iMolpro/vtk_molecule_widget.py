@@ -52,7 +52,7 @@ from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkImageData
 from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkFiltersCore import vtkGlyph3D, vtkContourFilter
-from vtk import vtkActor
+from vtkmodules.vtkRenderingCore import vtkActor
 from .QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 from .opengl_check import warn_if_opengl_unavailable
 
