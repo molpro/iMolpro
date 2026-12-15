@@ -80,11 +80,24 @@ from .settings import settings
 _IMPORTED = time.perf_counter()
 
 
+OPENABLE_EXTENSIONS = ['.molpro', '.out', '.inp', '.xml']
+
+
+def openable_path(path):
+    """The path of a file-open request if iMolpro can open it, otherwise None.
+
+    Qt 6.11 and later give the path of a directory, such as a .molpro project, with a trailing slash, which
+    would hide its extension, so the path is normalised first.
+    """
+    path = os.path.normpath(path)
+    return path if os.path.splitext(path)[1] in OPENABLE_EXTENSIONS else None
+
+
 def main():
     class App(QApplication):
         def event(self, e):
-            if e.type() == QEvent_Type.FileOpen and os.path.splitext(e.file())[1] in ['.molpro', '.out', '.inp', '.xml']:
-                window_manager.register(ProjectWindow(e.file(), window_manager))
+            if e.type() == QEvent_Type.FileOpen and openable_path(e.file()):
+                window_manager.register(ProjectWindow(openable_path(e.file()), window_manager))
             else:
                 return super().event(e)
             return True
