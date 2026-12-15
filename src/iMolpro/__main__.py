@@ -115,9 +115,11 @@ def main():
     logger.debug('iMolpro starting...')
 
     def phase(name):
-        logger.info(f'start-up: {name} at {time.perf_counter() - _START:.1f} s since the start of __main__')
+        logger.debug(f'start-up: {name} at {time.perf_counter() - _START:.1f} s since the start of __main__')
 
-    logger.info(f'start-up: imports took {_IMPORTED - _START:.1f} s')
+    logger.debug(f'start-up: imports took {_IMPORTED - _START:.1f} s')
+    from . import registry_warmup
+    registry_warmup.start()
     logger.debug(f'PATH={os.environ.get("PATH", "")}')
 
     if platform.uname().system == 'Linux':

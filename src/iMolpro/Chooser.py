@@ -130,14 +130,11 @@ class Chooser(QMainWindow):
                 # copy (as this used to do) is a silent no-op. Set the ratio
                 # on the QPixmap object itself before handing it to
                 # setPixmap, so the tagged pixmap is the one actually stored.
-                light_source = QPixmap(image)
-                dark_source = self._brighten(image)
-                self._light_pixmap = light_source.scaled(int(width * ratio), int(height * ratio), KeepAspectRatio,
-                                                         SmoothTransformation)
+                self._light_pixmap = QPixmap(image).scaled(int(width * ratio), int(height * ratio), KeepAspectRatio,
+                                                           SmoothTransformation)
                 self._light_pixmap.setDevicePixelRatio(ratio)
-                self._dark_pixmap = dark_source.scaled(int(width * ratio), int(height * ratio), KeepAspectRatio,
-                                                       SmoothTransformation)
-                self._dark_pixmap.setDevicePixelRatio(ratio)
+                # The brightened logo is only wanted in the dark theme, so it is made when first needed
+                self._dark_pixmap = None
                 self.setFixedSize(width, height)
                 self.url = QUrl(url)
                 self.setAlignment(AlignCenter)
@@ -147,22 +144,26 @@ class Chooser(QMainWindow):
             def _update_pixmap(self):
                 current_theme = settings['theme'] if 'theme' in settings else detect_system_theme(
                     QApplication.instance())
+                if current_theme == 'dark' and self._dark_pixmap is None:
+                    self._dark_pixmap = self._brighten(self._light_pixmap)
+                    self._dark_pixmap.setDevicePixelRatio(self.RENDER_RATIO)
                 self.setPixmap(self._dark_pixmap if current_theme == 'dark' else self._light_pixmap)
 
             @staticmethod
-            def _brighten(image_path, blend=0.5):
+            def _brighten(pixmap, blend=0.5):
                 """Brighten the logo for legibility against a dark
                 background, by blending every non-transparent pixel's RGB
                 towards white, weighted by its own alpha.
 
-                Works on the original full-resolution file via PIL, rather
-                than manipulating an already-Qt-scaled QPixmap's QImage
-                buffer directly: that approach didn't reliably take visual
-                effect (root cause unconfirmed -- possibly a buffer
-                marshalling quirk in this Qt binding). Routing through a
-                real PNG-bytes round-trip instead uses the exact same 'Qt
-                loads a PNG' path already proven to work for the unmodified
-                logo.
+                This works on the logo already scaled to the size it is shown
+                at, rather than on the full-resolution file (3139x3475 pixels,
+                about 30 times as many), which took 0.4 s at every start-up.
+
+                The result goes back to Qt through a PNG-bytes round-trip,
+                which is the same 'Qt loads a PNG' path that is proven to
+                work, rather than by handing Qt a numpy buffer, which did not
+                reliably take visual effect (root cause unconfirmed -- possibly
+                a buffer marshalling quirk in this Qt binding).
 
                 Blends every pixel by alpha rather than matching specific
                 colours exactly: the image's actual dominant colours turned
@@ -172,8 +173,16 @@ class Chooser(QMainWindow):
                 know the exact set of colours (including antialiasing) at
                 all.
                 """
-                pil_img = PILImage.open(image_path).convert('RGBA')
-                arr = np.array(pil_img).astype(np.float32)
+                try:
+                    rgba8888 = QImage.Format.Format_RGBA8888
+                except AttributeError:  # PyQt5
+                    rgba8888 = QImage.Format_RGBA8888
+                image = pixmap.toImage().convertToFormat(rgba8888)
+                pixels = image.constBits()
+                if hasattr(pixels, 'setsize'):  # PyQt: a sip.voidptr that does not know its size
+                    pixels.setsize(image.sizeInBytes())
+                arr = np.frombuffer(pixels, dtype=np.uint8).reshape(image.height(), image.width(), 4).astype(
+                    np.float32)  # RGBA8888 rows are 4 * width bytes, so there is no padding
                 alpha = arr[:, :, 3] / 255.0
                 factor = (blend * alpha)[:, :, None]
                 arr[:, :, :3] = arr[:, :, :3] * (1 - factor) + 255 * factor

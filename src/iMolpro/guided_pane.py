@@ -36,6 +36,7 @@ from .OptionsDialog import OptionsDialog
 from .ElectronicStatesDialog import ElectronicStatesDialog
 from .OrbitalSpacesDialog import OrbitalSpacesDialog
 from .settings import experimental
+from . import registry_warmup
 
 import logging
 
@@ -183,6 +184,7 @@ class GuidedPane(QWidget):
     method_changed_signal = pyqtSignal(str)
 
     def __init__(self, parent=None):
+        registry_warmup.wait()  # the registries are read in the background from start-up
         super().__init__(parent)
         self.parent = parent
         self.project = self.parent.project
