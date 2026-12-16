@@ -18,7 +18,7 @@ classifiers = [
 dynamic = ["version"]
 dependencies = [
     "pyside6<6.13",
-    "pysjef>=1.45.40",
+    "pysjef>=1.45.41",
     "pymolpro>=1.22.8",
     "pubchempy>=1",
     "chemspipy>=2",
