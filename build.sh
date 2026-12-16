@@ -12,12 +12,21 @@ if [ -z "$NOCONDA" ]; then
 # iMolpro's own runtime dependencies live in exactly one place, pyproject.toml;
 # this regenerates the conda-syntax file from it rather than maintaining a
 # second, hand-edited copy that can silently drift out of sync.
+# pysjef and pymolpro are the exception: they come from PyPI (see below), so
+# that a release is usable as soon as it is on PyPI, without waiting for the
+# conda-forge feedstock.
 conda_requirements=${TMPDIR:-/tmp}/imolpro-conda-requirements.txt
+pip_requirements=${TMPDIR:-/tmp}/imolpro-pip-requirements.txt
 python3 scripts/generate_conda_requirements.py "$conda_requirements" || exit
+python3 scripts/generate_conda_requirements.py --pip "$pip_requirements" || exit
 # Pin python: left free, the solver has to consider every python version at
 # once, and on osx-64 (with __osx=15.7, as on macos-15-intel) that solve took
 # 16 minutes locally and over an hour on the runner; pinned, it takes seconds.
 conda install -q -c conda-forge -y --file="$conda_requirements" --file=conda-build-tools.txt 'setuptools=80.9' pandoc pip python=3.14 || exit
+# pip leaves alone anything conda has already installed that satisfies the
+# requirements, and installs only what is missing from pymolpro's own
+# dependencies.
+python -m pip install -r "$pip_requirements" || exit
 python -m pip install --no-build-isolation --no-deps . || exit
 gem install --user-install -n~/bin fpm
 PATH=~/bin:$PATH
