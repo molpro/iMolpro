@@ -16,10 +16,17 @@ if (-not(Test-Path -path $molpro_zip)) {
 # this regenerates the conda-syntax file from it rather than maintaining a
 # second, hand-edited copy that can silently drift out of sync.
 $condaRequirements = Join-Path $env:TEMP "imolpro-conda-requirements.txt"
+# pysjef and pymolpro are the exception: they come from PyPI (below), so that a
+# release is usable as soon as it is on PyPI, without waiting for conda-forge.
+$pipRequirements = Join-Path $env:TEMP "imolpro-pip-requirements.txt"
 python scripts/generate_conda_requirements.py $condaRequirements
 if ($LASTEXITCODE -ne 0) { throw "generate_conda_requirements.py failed (exit $LASTEXITCODE)" }
+python scripts/generate_conda_requirements.py --pip $pipRequirements
+if ($LASTEXITCODE -ne 0) { throw "generate_conda_requirements.py --pip failed (exit $LASTEXITCODE)" }
 cmd.exe /c conda install -c conda-forge -y --file=$condaRequirements --file=conda-build-tools.txt m2-base nsis pip
 if ($LASTEXITCODE -ne 0) { throw "conda install failed (exit $LASTEXITCODE)" }
+python -m pip install -r $pipRequirements
+if ($LASTEXITCODE -ne 0) { throw "pip install of pysjef/pymolpro failed (exit $LASTEXITCODE)" }
 python -m pip install --no-build-isolation --no-deps .
 if ($LASTEXITCODE -ne 0) { throw "pip install failed (exit $LASTEXITCODE)" }
 
