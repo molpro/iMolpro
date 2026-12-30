@@ -16,7 +16,7 @@ python -m pytest tests/test_utilities.py   # single file
 python -m pytest tests/test_utilities.py::test_basic_mapping_operations  # single test
 ```
 
-Tests use `pytest-qt` (the `qtbot` fixture, e.g. `tests/EditFile_test.py`). It is not declared anywhere in `pyproject.toml` — the only place it's installed is the `Dockerfile`, which also references a root-level `requirements.txt` that no longer exists in the repo (conda requirements are now generated on the fly by `scripts/generate_conda_requirements.py`). Install `pytest-qt` manually if it's missing from your environment, and GUI tests need a display (or `QT_QPA_PLATFORM=offscreen`/Xvfb) to run headless.
+Tests use `pytest-qt` (the `qtbot` fixture, e.g. `tests/EditFile_test.py`). It is not declared anywhere in `pyproject.toml` — the only place it's installed is the `Dockerfile`, which also references a root-level `requirements.txt` that no longer exists in the repo (conda requirements are now generated on the fly by `scripts/generate_conda_requirements.py`). Install `pytest-qt` manually if it's missing from your environment, and `tests/conftest.py` runs them with `QT_QPA_PLATFORM=offscreen` unless that is already set, because keyboard tests fail on a real desktop whenever it does not give the test window the focus.
 
 Run the app from source:
 

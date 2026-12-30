@@ -55,6 +55,11 @@ def _press(widget, key):
     QTest.keyClick(widget, key)
 
 
+def _wait_until_closed(qtbot, combo):
+    # not necessarily at once: eg the macOS style fades the list out
+    qtbot.waitUntil(lambda: not combo.view().isVisible())
+
+
 def test_return_opens_a_combo_box_and_arrows_and_return_choose(qtbot):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QComboBox
@@ -71,9 +76,10 @@ def test_return_opens_a_combo_box_and_arrows_and_return_choose(qtbot):
         assert combo.view().isVisible()
         _press(combo.view(), Qt.Key_Down)
         _press(combo.view(), Qt.Key_Return)
-        QTest.qWait(100)
         assert combo.currentText() == 'b'
-        assert not combo.view().isVisible()  # the list closes, and is not reopened by the same key press
+        _wait_until_closed(qtbot, combo)
+        QTest.qWait(100)
+        assert not combo.view().isVisible()  # and is not reopened by the same key press
     finally:
         QApplication.instance().removeEventFilter(keys)
 
@@ -100,6 +106,10 @@ def test_tab_closes_the_open_list_and_moves_on(qtbot):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QComboBox, QVBoxLayout, QWidget
     from iMolpro.dialog_keys import ComboBoxReturnOpens
+    # which controls Tab visits is a desktop setting: macOS by default leaves out combo boxes like these
+    hints = QApplication.styleHints()
+    behaviour = hints.tabFocusBehavior()
+    hints.setTabFocusBehavior(Qt.TabFocusBehavior.TabFocusAllControls)
     keys = ComboBoxReturnOpens(QApplication.instance())
     QApplication.instance().installEventFilter(keys)
     try:
@@ -117,14 +127,15 @@ def test_tab_closes_the_open_list_and_moves_on(qtbot):
         _press(second, Qt.Key_Return)
         assert second.view().isVisible()
         _press(second.view(), Qt.Key_Tab)
-        assert not second.view().isVisible()
+        _wait_until_closed(qtbot, second)
         assert window.focusWidget() is third
         _press(third, Qt.Key_Return)
         _press(third.view(), Qt.Key_Backtab)
-        assert not third.view().isVisible()
+        _wait_until_closed(qtbot, third)
         assert window.focusWidget() is second
     finally:
         QApplication.instance().removeEventFilter(keys)
+        hints.setTabFocusBehavior(behaviour)
 
 
 def test_filter_survives_widgets_whose_parent_attribute_is_not_a_method(qtbot):
