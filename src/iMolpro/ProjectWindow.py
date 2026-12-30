@@ -67,6 +67,7 @@ from .status_bar import StatusBar
 from .job_state import JobNotifier, ACTIVE, notifications_enabled
 from .output_tabs import MyTabWidget, OutputTabWidget
 from .guided_pane import GuidedPane
+from .export_python import python_script
 from .project_window_menu import setup_project_window_menubar
 
 import logging
@@ -1088,6 +1089,22 @@ class ProjectWindow(QMainWindow):
                 if dest:
                     settings['export_directory'] = dest
                     shutil.copy(filename, dest)
+
+    def export_input_as_python(self):
+        project_path = pathlib.Path(self.project.filename(run=-1))
+        filename, junk = QFileDialog.getSaveFileName(self, 'Export input as Python',
+                                                     str(project_path.parent / (project_path.stem + '.py')),
+                                                     'Python (*.py)')
+        if not filename:
+            return
+        path = pathlib.Path(filename)
+        if path.suffix != '.py':
+            path = path.with_name(path.name + '.py')
+        try:
+            path.write_text(python_script(self.input_pane.toPlainText(), str(project_path), path.stem),
+                            encoding='utf-8')
+        except OSError as e:
+            QMessageBox.warning(self, 'Export input as Python', f'Could not write {path}:\n{e}')
 
     def browse_project(self):
         dlg = QFileDialog(self, self.project.filename(), str(pathlib.Path(self.project.filename(run=-1)) / '*'))

@@ -60,6 +60,8 @@ def setup_project_window_menubar(window):
                       tooltip='Import one or more files, eg geometry definition, into the project')
     menubar.addAction('Export file', 'Files', window.export_file, 'Ctrl+E',
                       tooltip='Export one or more files from the project')
+    menubar.addAction('Export input as Python', 'Files', window.export_input_as_python, 'Ctrl+Shift+E',
+                      tooltip='Write a Python script that creates a pymolpro Project with this input')
     menubar.addAction('Clean', 'Files', window.clean, tooltip='Remove old runs from the project')
 
     window.run_directory_menus = RunDirectoryMenus(window, menubar, 'Runs')
